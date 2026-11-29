@@ -180,7 +180,7 @@ TREE = {
               n("SACRUM_S2_S5", members=[f"VERTEBRA_S{i}" for i in range(2, 6)]), tissues=BONE),
             n("COCCYX", tissues=BONE)),
           n("VERTEBRAE_AND_SACRUM", members=["PRESACRAL_SPINE", "SACRUM"]),
-          ),
+          tissues=("LESION",)),
         n("THORAX_BONES",
           n("RIBS", *[n(f"RIB_{i}", parts=("ANTERIOR", "LATERAL", "POSTERIOR")) for i in range(1, 14)],
             side="paired"),
@@ -205,6 +205,7 @@ TREE = {
           n("FEMUR", **{**LONG_BONE, "parts": ("PROXIMAL", "SHAFT", "DISTAL", "HEAD")},
             part_broader={"HEAD": ["PROXIMAL"]}),
           n("PATELLA", tissues=BONE), n("TIBIA", **LONG_BONE), n("FIBULA", **LONG_BONE), n("FABELLA"),
+          n("TIBIA_FIBULA_PATELLA", members=["TIBIA", "FIBULA", "PATELLA"]),
           side="paired"),
         n("FOOT_BONES",
           n("TARSALS", n("TALUS", tissues=BONE), n("CALCANEUS", tissues=BONE), n("NAVICULAR"),
@@ -232,7 +233,8 @@ TREE = {
               n("INTERVERTEBRAL_DISC_L5_S1"), n("INTERVERTEBRAL_DISC_L5_L6"), n("INTERVERTEBRAL_DISC_L6_S1")))),
         n("THORAX_CARTILAGE", n("COSTAL_CARTILAGES", *[n(f"COSTAL_CARTILAGE_{i}") for i in range(1, 11)]),
           side="paired"),
-        n("PELVIS_CARTILAGE", n("ACETABULUM_CARTILAGE"), side="paired"),
+        n("PELVIS_CARTILAGE", n("ACETABULUM_CARTILAGE"), n("SACROILIAC_JOINT_CARTILAGE"),
+          n("INTERPUBIC_DISC", side="single"), side="paired"),
         n("LEG_CARTILAGE", n("FEMUR_HEAD_CARTILAGE"), n("FEMUR_DISTAL_CARTILAGE"), n("PATELLA_CARTILAGE"),
           n("TIBIA_PLATEAU_MEDIAL_CARTILAGE"), n("TIBIA_PLATEAU_LATERAL_CARTILAGE"), n("TIBIA_DISTAL_CARTILAGE"),
           n("MEDIAL_MENISCUS"), n("LATERAL_MENISCUS"), side="paired"),
@@ -316,7 +318,7 @@ TREE = {
            n("RIGHT_ATRIUM", n("RIGHT_ATRIAL_APPENDAGE"), tissues=("LUMEN",)),
            n("LEFT_VENTRICLE", n("LEFT_VENTRICULAR_MYOCARDIUM", tissues=("INFARCT",)), tissues=("LUMEN",)),
            n("RIGHT_VENTRICLE", tissues=("LUMEN",)),
-           n("HEART_ATRIA", members=["LEFT_ATRIUM", "RIGHT_ATRIUM"])),
+           n("HEART_ATRIA", members=["LEFT_ATRIUM", "RIGHT_ATRIUM"]), tissues=("LESION",)),
          n("PERICARDIUM")],
     "ARTERIES": [
         n("AORTA", parts=("ASCENDING", "ARCH", "DESCENDING_THORACIC", "ABDOMINAL")),
@@ -351,8 +353,9 @@ TREE = {
          n("INTRACRANIAL_VEINS", n("DURAL_VENOUS_SINUSES")),
          n("PELVIC_VEINS", n("ILIAC_VEIN", n("COMMON_ILIAC_VEIN"), n("INTERNAL_ILIAC_VEIN"),
                                 n("EXTERNAL_ILIAC_VEIN")), side="paired")],
-    "LYMPHOID_ORGANS": [n("SPLEEN"), n("THYMUS"),
-         n("LYMPH_NODES", n("CERVICAL_LYMPH_NODES", side="halves", tissues=("METASTASIS",)), tissues=("METASTASIS",))],
+    "LYMPHOID_ORGANS": [n("SPLEEN", tissues=("LESION",)), n("THYMUS"),
+         n("LYMPH_NODES", n("CERVICAL_LYMPH_NODES", side="halves", tissues=("METASTASIS",)),
+           tissues=("METASTASIS", "LESION"))],
     "BRAIN": [n("CEREBRAL_HEMISPHERE",
            n("FRONTAL_LOBE"),
            n("PARIETAL_LOBE"),
@@ -380,7 +383,7 @@ TREE = {
     "RESPIRATORY_SYSTEM": [n("LARYNX", n("ARYTENOID_CARTILAGE", side="paired"), parts=("SUPRAGLOTTIS", "GLOTTIS", "SUBGLOTTIS")),
          n("TRACHEOBRONCHIAL_TREE", n("TRACHEA"), n("BRONCHI", side="halves")),
          n("LUNG", n("LUNG_UPPER_LOBE"), n("LUNG_MIDDLE_LOBE", only="RIGHT"),
-           n("LUNG_LOWER_LOBE"), side="paired", tissues=("VASCULATURE", "INFILTRATE")),
+           n("LUNG_LOWER_LOBE"), side="paired", tissues=("VASCULATURE", "INFILTRATE", "LESION")),
          n("PLEURA", side="paired")],
     "DIGESTIVE_SYSTEM": [n("MOUTH", n("ORAL_CAVITY"), n("LIPS")),
          n("SALIVARY_GLANDS", n("PAROTID_GLAND"), n("SUBMANDIBULAR_GLAND"), side="paired"),
@@ -394,10 +397,10 @@ TREE = {
            n("CECUM_AND_COLON", members=["CECUM", "COLON"])),
          n("LIVER", parts=("SEGMENT_1", "SEGMENT_2", "SEGMENT_3", "SEGMENT_4", "SEGMENT_4A", "SEGMENT_4B",
                               "SEGMENT_5", "SEGMENT_6", "SEGMENT_7", "SEGMENT_8"),
-           part_broader={"SEGMENT_4A": ["SEGMENT_4"], "SEGMENT_4B": ["SEGMENT_4"]}, tissues=("VASCULATURE", "TUMOR")),
+           part_broader={"SEGMENT_4A": ["SEGMENT_4"], "SEGMENT_4B": ["SEGMENT_4"]}, tissues=("VASCULATURE", "TUMOR", "LESION")),
          n("GALLBLADDER"), n("PANCREAS", parts=("HEAD", "BODY", "TAIL")),
          n("BOWEL", members=["SMALL_INTESTINE", "LARGE_INTESTINE"])],
-    "URINARY_SYSTEM": [n("KIDNEY", side="paired", tissues=("CORTEX", "MEDULLA", "CYST", "TUMOR")),
+    "URINARY_SYSTEM": [n("KIDNEY", side="paired", tissues=("CORTEX", "MEDULLA", "CYST", "TUMOR", "LESION")),
          n("URETER", side="paired"), n("URINARY_BLADDER"), n("URETHRA")],
     "GENITAL_ORGANS": [n("MALE_GENITAL_ORGANS", n("PROSTATE", parts=("PERIPHERAL_ZONE", "TRANSITION_ZONE", "CENTRAL_ZONE")),
            n("SEMINAL_VESICLE", side="paired"), n("TESTIS", side="paired")),
@@ -406,8 +409,8 @@ TREE = {
          n("PROSTATE_OR_UTERUS", members=["PROSTATE", "UTERUS"],
            note="for sources that do not say which; resolved by sex where it is known")],
     "ENDOCRINE_GLANDS": [n("PITUITARY_GLAND"), n("THYROID_GLAND", n("THYROID_LOBE", side="paired"), n("THYROID_ISTHMUS"), side="halves"),
-         n("ADRENAL_GLAND", side="paired", tissues=("CORTEX", "MEDULLA"))],
-    "INTEGUMENT": [n("SKIN"), n("BREAST", n("MAMMARY_GLAND"), side="paired", tissues=("IMPLANT",))],
+         n("ADRENAL_GLAND", side="paired", tissues=("CORTEX", "MEDULLA", "LESION"))],
+    "INTEGUMENT": [n("SKIN", tissues=("LESION",)), n("BREAST", n("MAMMARY_GLAND"), side="paired", tissues=("IMPLANT",))],
     "ADIPOSE_TISSUE": [n("SUBCUTANEOUS_ADIPOSE_TISSUE"), n("VISCERAL_ADIPOSE_TISSUE"), n("INTERMUSCULAR_ADIPOSE_TISSUE"),
          n("TORSO_ADIPOSE_TISSUE", members=["VISCERAL_ADIPOSE_TISSUE", "INTERMUSCULAR_ADIPOSE_TISSUE"])],
     "BODY_CAVITIES": [n("CRANIAL_CAVITY"), n("SPINAL_CANAL"),
@@ -508,12 +511,20 @@ _VIA_POINTS = ("EXTENSOR_DIGITORUM_LONGUS EXTENSOR_HALLUCIS_LONGUS FLEXOR_DIGITO
                "PIRIFORMIS").split()
 _FIBERS = ("RECTUS_FEMORIS", "SOLEUS", "VASTUS_INTERMEDIUS")
 _SURFACES = ("GLUTEUS_MAXIMUS",)
+#: Muscles (or parts) with a centreline (the older-women lower-limb set, BoneHub ID 167).
+_CENTRELINES = ("ADDUCTOR_BREVIS ADDUCTOR_LONGUS ADDUCTOR_MAGNUS BICEPS_FEMORIS_LONG_HEAD BICEPS_FEMORIS_SHORT_HEAD "
+                "EXTENSOR_DIGITORUM_LONGUS EXTENSOR_HALLUCIS_LONGUS FLEXOR_DIGITORUM_LONGUS FLEXOR_HALLUCIS_LONGUS "
+                "GASTROCNEMIUS_LATERAL_HEAD GASTROCNEMIUS_MEDIAL_HEAD GEMELLUS_SUPERIOR GLUTEUS_MAXIMUS GLUTEUS_MEDIUS "
+                "GLUTEUS_MINIMUS GRACILIS ILIACUS OBTURATOR_EXTERNUS OBTURATOR_INTERNUS PECTINEUS FIBULARIS_BREVIS "
+                "FIBULARIS_LONGUS PIRIFORMIS POPLITEUS PSOAS_MAJOR QUADRATUS_FEMORIS RECTUS_FEMORIS SARTORIUS "
+                "SEMIMEMBRANOSUS SEMITENDINOSUS SOLEUS TENSOR_FASCIAE_LATAE TIBIALIS_ANTERIOR TIBIALIS_POSTERIOR "
+                "VASTUS_INTERMEDIUS VASTUS_LATERALIS VASTUS_MEDIALIS").split()
 _NO_ATTACHMENTS = ("HEAD_MUSCLES", "PHARYNGEAL_CONSTRICTORS")
 
 
 def _muscle_landmarks() -> list[N]:
     """The origin and insertion of every muscle (a muscle node without children) and of each part of one, of the
-    ligaments too; via points, fibres and surfaces where listed (for the muscle and each of its parts); via points of
+    ligaments too; via points, fibres, surfaces and centrelines where listed (for the muscle and each of its parts); via points of
     every ligament (TLEM digitises the path of some)."""
     out = []
 
@@ -536,6 +547,8 @@ def _muscle_landmarks() -> list[N]:
                 out.append(landmark(on, "FIBER", "line|points"))
             if node.name in _SURFACES:
                 out.append(landmark(on, "SURFACE", "points"))
+            if on in _CENTRELINES:
+                out.append(landmark(on, "CENTRELINE", "points"))
 
     ligaments = False
     for group in TREE["MUSCLES"]:
@@ -547,12 +560,14 @@ def _muscle_landmarks() -> list[N]:
 
 
 def _spine_landmarks() -> list[N]:
-    """The centroid of every vertebra, and the posterior tip of every intervertebral disc."""
+    """The centroid of every vertebra (and of its body), and the posterior tip of every intervertebral disc."""
     out = []
 
     def walk(node: N, suffix: str, prefix: str):
         if node.name.startswith(prefix) and node.members is None:
             out.append(landmark(node.name, suffix, side="single"))
+            if suffix == "CENTROID" and "BODY" in node.parts:
+                out.append(landmark(node.name, "BODY_CENTROID", side="single"))
         for child in node.children:
             walk(child, suffix, prefix)
 
@@ -569,11 +584,12 @@ TREE["LANDMARKS"] = _LISTED + _spine_landmarks() + _muscle_landmarks()
 
 #: What the kind roots hold themselves (they are nodes too).
 ROOTS = {
+    "SKELETON": n("SKELETON", tissues=("LESION",)),
     "LIGAMENTS": n("LIGAMENTS", side="paired"),
     "HEART_AND_PERICARDIUM": n("HEART_AND_PERICARDIUM", tissues=("OTHER",)),
     "BRAIN": n("BRAIN", tissues=("GRAY_MATTER", "WHITE_MATTER", "TUMOR", "TUMOR_AND_EDEMA", "TUMOR_ENHANCING",
                                 "TUMOR_NON_ENHANCING", "TUMOR_NECROSIS", "TUMOR_NECROSIS_OR_NON_ENHANCING",
-                                "PERITUMORAL_EDEMA", "HEMORRHAGE", "WHITE_MATTER_LESION", "RESECTION_CAVITY")),
+                                "PERITUMORAL_EDEMA", "HEMORRHAGE", "WHITE_MATTER_LESION", "RESECTION_CAVITY", "LESION")),
     "SPINAL_CORD": n("SPINAL_CORD", parts=("CERVICAL", "THORACIC", "LUMBAR", "SACRAL"), tissues=("GRAY_MATTER", "WHITE_MATTER")),
     "EYE_AND_ADNEXA": n("EYE_AND_ADNEXA", side="paired"),
     "EAR": n("EAR", side="paired"),

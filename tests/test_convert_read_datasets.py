@@ -93,6 +93,7 @@ class TestOpenSkeleton(_ConvertAndRead, unittest.TestCase):
 
 class TestCTPelvic1K(_ConvertAndRead, unittest.TestCase):
     converter, source, dataset_id = "CTPelvic1K", "0044 CTPelvic1K", 44
+    subjects = 6  # 2 of each of its subsets 3, 6 and 7
 
 
 class TestPENGWIN(_ConvertAndRead, unittest.TestCase):
@@ -101,11 +102,12 @@ class TestPENGWIN(_ConvertAndRead, unittest.TestCase):
 
 class TestCTPEL(_ConvertAndRead, unittest.TestCase):
     converter, source, dataset_id = "CTPEL", "0138 ctpel", 138
+    subjects = 1  # its one CT found in no other dataset; the others go onto ACRIN 6664 and CADS
 
 
 class TestSynthRAD2023(_ConvertAndRead, unittest.TestCase):
     converter, source, dataset_id = "SynthRAD2023", "0006 SynthRAD2023", 6
-    subjects = 6  # 2 each of Task1 train (CT + MR), Task1 validation (MR) and Task2 (CT)
+    subjects = 8  # 2 each of Task1 train (CT + MR), Task1 validation (MR), Task2 train (CT + CBCT), Task2 validation (CBCT)
 
 
 class TestVSDFullBody(_ConvertAndRead, unittest.TestCase):
