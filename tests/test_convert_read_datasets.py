@@ -107,7 +107,7 @@ class TestCTPEL(_ConvertAndRead, unittest.TestCase):
 
 class TestSynthRAD2023(_ConvertAndRead, unittest.TestCase):
     converter, source, dataset_id = "SynthRAD2023", "0006 SynthRAD2023", 6
-    subjects = 8  # 2 each of Task1 train (CT + MR), Task1 validation (MR), Task2 train (CT + CBCT), Task2 validation (CBCT)
+    subjects = 16  # 2 each of Task1 train (CT + MR), Task1 validation (MR), Task2 train (CT + CBCT), Task2 validation (CBCT), pelvis and brain
 
 
 class TestVSDFullBody(_ConvertAndRead, unittest.TestCase):

@@ -183,7 +183,7 @@ TREE = {
           tissues=("LESION",)),
         n("THORAX_BONES",
           n("RIBS", *[n(f"RIB_{i}", parts=("ANTERIOR", "LATERAL", "POSTERIOR")) for i in range(1, 14)],
-            side="paired"),
+            side="paired", tissues=("FRACTURE",)),
           n("STERNUM", parts=("MANUBRIUM", "BODY", "XIPHOID_PROCESS"), tissues=BONE)),
         n("SHOULDER_AND_ARM_BONES",
           n("SHOULDER_GIRDLE", n("CLAVICLE", parts=("MEDIAL", "SHAFT", "LATERAL"), tissues=BONE),
@@ -322,7 +322,7 @@ TREE = {
          n("PERICARDIUM")],
     "ARTERIES": [
         n("AORTA", parts=("ASCENDING", "ARCH", "DESCENDING_THORACIC", "ABDOMINAL")),
-        n("PULMONARY_ARTERY", n("PULMONARY_TRUNK", side="single"), side="halves"),
+        n("PULMONARY_ARTERY", n("PULMONARY_TRUNK", side="single"), side="halves", tissues=("EMBOLUS",)),
         n("CORONARY_ARTERIES", n("LEFT_CORONARY_ARTERY"), n("RIGHT_CORONARY_ARTERY")),
         n("HEAD_AND_NECK_ARTERIES", n("BRACHIOCEPHALIC_TRUNK", side="single"), n("COMMON_CAROTID_ARTERY"),
           n("INTERNAL_CAROTID_ARTERY", parts=(*(f"C{k}" for k in range(1, 8)), "INTRACRANIAL"),
@@ -436,6 +436,8 @@ def _points(on: str, features: str, geometry: str = "point", side: str = "paired
 
 #: Landmarks on bones and joints: (structure, features, geometry, side).
 _LISTED = [
+    # ribs: a line along each rib (RibSeg v2)
+    *[landmark(f"RIB_{i}", "CENTRELINE", "points") for i in range(1, 13)],
     # pelvis
     *_points("HIP_BONE", "ANTERIOR_SUPERIOR_ILIAC_SPINE ANTERIOR_INFERIOR_ILIAC_SPINE POSTERIOR_SUPERIOR_ILIAC_SPINE "
              "POSTERIOR_INFERIOR_ILIAC_SPINE ILIAC_CREST_HIGHEST_POINT PUBIC_TUBERCLE PUBIC_TUBERCLE_SUPERIOR "
