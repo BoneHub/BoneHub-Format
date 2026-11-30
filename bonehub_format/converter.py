@@ -271,6 +271,20 @@ def natural_key(text: str) -> list:
     return [int(part) if i % 2 else part.lower() for i, part in enumerate(re.split(r"(\d+)", text))]
 
 
+def _drop_licenses_of_sources_without_data(info: DatasetInfo, source_id: int, subjects: list[SubjectSource]) -> None:
+    """Clear the license of each source (and subset) of the dataset that gives none of its scans data: such a source is
+    listed only for the subjects' IDs in it (SubjectSource.other_sources), and no file is under its license."""
+    giving = {(source_id, scan.subset) for subject in subjects for scan in subject.scans if scan.has_data()}
+    giving |= {(c.source_id, c.subset) for subject in subjects for scan in subject.scans for c in scan.contributions
+               if c.has_data()}
+    for key, source in info.sources.items():
+        if not any(given == key for given, _ in giving):
+            source.license = None
+        for name, subset in (source.subsets or {}).items():
+            if (key, name) not in giving:
+                subset.license = None
+
+
 def order_subjects(subjects: list[SubjectSource]) -> list[SubjectSource]:
     """Check the subjects read from a source and put them, and their scans, in the order they are numbered in."""
     if len(subjects) > layout.MAX_SUBJECTS_PER_DATASET:
@@ -563,6 +577,7 @@ class DatasetConverter:
 
         info = self.dataset_info.model_copy(deep=True)
         info.schema_version = SCHEMA_VERSION
+        _drop_licenses_of_sources_without_data(info, self.source_id, subjects)
         info.save(dataset_path / layout.DATASET_JSON)
         self.logger.info(f"Writing '{dataset_path}'...")
 

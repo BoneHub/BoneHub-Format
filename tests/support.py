@@ -159,9 +159,11 @@ class SyntheticConverter(DatasetConverter):
         source_id: int = SOURCE_ID,
         landmarks: bool = False,
     ):
-        licenses = license if isinstance(license, Licenses) else Licenses.all(license)
+        # the kinds of data each source provides
+        kinds = ("image", "segmentation", "mesh", *(("landmarks",) if landmarks else ()))
+        licenses = license if isinstance(license, Licenses) else Licenses(**dict.fromkeys(kinds, license))
         source = SourceInfo(name="Synthetic", license=licenses, annotated_labels=["FEMUR_RIGHT", "FEMUR_LEFT"])
-        provider_licenses = provider_license if isinstance(provider_license, Licenses) else Licenses.all(provider_license)
+        provider_licenses = provider_license if isinstance(provider_license, Licenses) else Licenses(segmentation=provider_license)
         others = {PROVIDER_ID: SourceInfo(name="Synthetic provider", license=provider_licenses)} if contributions else None
         super().__init__(dataset_root, source_id, source, other_sources=others)
         self.custom_data_handlers.read_dataset = read_dataset_with_contributions if contributions else read_dataset

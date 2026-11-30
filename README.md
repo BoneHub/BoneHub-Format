@@ -122,9 +122,12 @@ BoneHub ID), `source_scan_id`, `source_files` (the source files it was made from
 - **Coverage.** `annotated_labels` of a source lists the labels its segmentations cover. In a scan with a segmentation
   of that source, a covered label that is missing is absent from the image; a label that is not covered was not
   segmented. An empty list means nothing is segmented; no list means it is unknown or differs between scans.
-- **Licenses.** A license is given per kind of data, `{"image": ..., "segmentation": ..., "mesh": ..., "nurbs": ...}`,
-  each an SPDX identifier (`CC-BY-4.0`, `CC-BY-NC-SA-4.0`, `MIT`, ... see `bonehub_format.licenses.LICENSES`) or
-  `restricted`, for data under a custom license with restricted access. A file is under its own license where its JSON
+- **Licenses.** A license is given per kind of data, `{"image": ..., "segmentation": ..., "mesh": ..., "nurbs": ...,
+  "landmarks": ...}`, for the kinds a source (or subset) provides in the dataset and no others; a source listed only
+  because subjects have IDs in it (the same people, no files here) has none. `validate` flags a license of a kind with
+  no files, and with `--publishing` files of a kind with no license. Each is an SPDX identifier (`CC-BY-4.0`,
+  `CC-BY-NC-SA-4.0`, `MIT`, ... see `bonehub_format.licenses.LICENSES`) or `restricted`, for data under a custom license
+  with restricted access. A file is under its own license where its JSON
   gives one, else its source's subset's, else its source's, for its kind. Restricted data is converted like any other
   but is not published, file by file: a scan can publish the open masks drawn on a restricted image.
 - **Subsets.** A source that collects data from several collections with terms of their own (e.g. CADS) lists them in
@@ -264,7 +267,9 @@ def export_segmentation(scan: ScanSource, output_path: Path):
 
 class MyDataset(DatasetConverter):
     def __init__(self, dataset_root: Path):
-        source = SourceInfo(name="My dataset", license=Licenses.all("CC-BY-4.0"), annotated_labels=["FEMUR_LEFT", "FEMUR_RIGHT"])
+        # The license of each kind of data the source provides
+        source = SourceInfo(name="My dataset", license=Licenses(image="CC-BY-4.0", segmentation="CC-BY-4.0"),
+                            annotated_labels=["FEMUR_LEFT", "FEMUR_RIGHT"])
         super().__init__(dataset_root, 27, source)  # 27: the source's BoneHub ID
         self.custom_data_handlers.read_dataset = read_dataset
         self.custom_data_handlers.export_segmentation = export_segmentation
@@ -277,7 +282,8 @@ if __name__ == "__main__":  # subjects are converted in worker processes, which 
 To merge the data another source has of the same image, the converter adds a `Contribution` to the scan: the source's
 BoneHub ID, its `source_scan_id`, its files and the export handlers of that source, which write them as the scan's
 next numbered files. It passes that source's `SourceInfo` in `other_sources`, so that the dataset lists it, and puts
-the subject's ID there in `SubjectSource.other_sources`:
+the subject's ID there in `SubjectSource.other_sources` (a source whose people are the same but which gives no scan any
+data is listed too, for those IDs; dataset.json then gives it no license):
 
 ```python
 from bonehub_format.converter import Contribution, CustomDataHandlers

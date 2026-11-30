@@ -174,6 +174,16 @@ class TestMergedScans(unittest.TestCase):
         self.assertTrue(any("segmentation-02.json: comes from source 7, which dataset.json does not list" in p for p in problems))
         self.assertTrue(any("subject.json: names source 7" in p for p in problems))
 
+    def test_a_license_for_a_kind_the_source_has_no_files_of_is_a_problem(self):
+        root = self.tmp / "with-nurbs-license"
+        shutil.copytree(self.root, root)
+        dataset_json = root / "ds-0003" / "dataset.json"
+        info = json.loads(dataset_json.read_text())
+        info["sources"][str(support.PROVIDER_ID)]["license"]["nurbs"] = "CC-BY-4.0"
+        dataset_json.write_text(json.dumps(info))
+        self.assertEqual([p.split(": ", 1)[1] for p in validate(root)],
+                         [f"gives a nurbs license for source {support.PROVIDER_ID}, which has no nurbs files here."])
+
 
 class TestConverterRuns(unittest.TestCase):
     def setUp(self):
@@ -182,6 +192,24 @@ class TestConverterRuns(unittest.TestCase):
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_a_source_listed_only_for_subject_ids_has_no_license(self):
+        def read(dataset_root):
+            subjects = support.read_dataset_with_contributions(dataset_root)
+            for subject in subjects:
+                for scan in subject.scans:
+                    scan.contributions = []  # the provider has the same people, but gives no scan any data
+            return subjects
+
+        source = support.make_source(self.tmp / "source", {"a": ["ct"]})
+        converter = support.SyntheticConverter(source, contributions=True)
+        converter.custom_data_handlers.read_dataset = read
+        converter.export_to_bonehub_format(self.root, 1, num_workers=1, verbose=False)
+        info = Database(self.root).dataset(1).info
+        self.assertIsNone(info.sources[support.PROVIDER_ID].license)
+        self.assertIsNotNone(info.sources[support.SOURCE_ID].license)
+        self.assertEqual(Database(self.root).dataset(1).subject(1).info.sources[support.PROVIDER_ID], "provider-a")
+        self.assertEqual(validate(self.root, publishing=False), [])
 
     def test_failed_subject_leaves_no_folder_and_resume_converts_it(self):
         source = support.make_source(self.tmp / "source", {"a": ["ct"], support.FAIL_ON: ["ct"], "c": ["ct"]})

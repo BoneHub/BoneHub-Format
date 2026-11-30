@@ -20,6 +20,7 @@ from . import layout
 from ._version import SCHEMA_VERSION, is_compatible_schema_version
 from .archive import model_folder_files, zip_is_current
 from .labelmap import is_landmark
+from .licenses import LICENSE_KINDS
 from .landmarks import AREAS_FILE, LANDMARKS_JSON
 from .landmarks import labels as landmark_labels
 from .landmarks import problems as landmark_problems
@@ -98,6 +99,7 @@ class _Checker:
         self.zips_checked = zips_checked
         self.problems: list[str] = []
         self.missing_licenses: Counter = Counter()  # (dataset folder, source, kind) -> files without a known license
+        self.data_kinds: set[tuple[int, str | None, str]] = set()  # (source, subset, kind) of the files found
 
     def load_dataset(self, dataset_folder: Path) -> DatasetInfo | None:
         """Read and check a dataset.json."""
@@ -135,10 +137,13 @@ class _Checker:
             return checker
 
         # each subject on its own, read in parallel; the problems are kept in the order of the subjects
+        data_kinds = set()
         with ThreadPoolExecutor(max_workers=READ_THREADS) as pool:
             for checker in pool.map(check, subject_folders):
                 problems += checker.problems
                 self.missing_licenses.update(checker.missing_licenses)
+                data_kinds |= checker.data_kinds
+        problems += _unused_licenses(dataset_folder, dataset, data_kinds)
 
     def check_subject(self, subject_folder: Path, dataset: DatasetInfo) -> None:
         problems = self.problems
@@ -223,6 +228,7 @@ class _Checker:
                 labels = _model_labels(scan_folder, kind, number, problems, self.publishing, self.zips_checked)
                 if labels is not None and labels != set(file_info.labels):
                     problems.append(f"{json_path}: lists {sorted(file_info.labels)}, but the files are of {sorted(labels)}.")
+            self.data_kinds.add((file_info.source, file_info.subset, kind))
             if self.publishing and file_license(kind, file_info, dataset) is None:
                 self.missing_licenses[(scan_folder.parent.parent.name, file_info.source, kind)] += 1
 
@@ -238,6 +244,23 @@ class _Checker:
             self.problems.append(f"{path}: holds no labels.")
         elif found != expected:
             self.problems.append(f"{path}: holds {sorted(found)}, but its JSON file lists {sorted(expected)}.")
+
+
+def _unused_licenses(dataset_folder: Path, dataset: DatasetInfo, data_kinds: set[tuple[int, str | None, str]]) -> list[str]:
+    """A license dataset.json gives for a kind of data of a source (or of its subset) of which the dataset has no file:
+    a source's license names only the kinds it provides."""
+    problems = []
+    dataset_json = dataset_folder / layout.DATASET_JSON
+    for source_id, source in dataset.sources.items():
+        given = [(None, source.license), *((key, info.license) for key, info in (source.subsets or {}).items())]
+        for subset, license in given:
+            for kind in LICENSE_KINDS:
+                if license is None or license.of(kind) is None:
+                    continue
+                if not any(s == source_id and k == kind and subset in (None, t) for s, t, k in data_kinds):
+                    where = f"source {source_id}" if subset is None else f"subset '{subset}' of source {source_id}"
+                    problems.append(f"{dataset_json}: gives a {kind} license for {where}, which has no {kind} files here.")
+    return problems
 
 
 def _segment_problems(fields: dict[str, str], pairs: dict[str, str]) -> list[str]:

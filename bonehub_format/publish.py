@@ -192,7 +192,7 @@ class _Summary:
 def _licenses_text(source) -> str:
     """A source's licenses per kind, in one cell: one license if all kinds share it."""
     if source.license is None:
-        return "not given"
+        return "no files (listed for the subjects' IDs in it)"
     given = {kind: source.license.of(kind) for kind in LICENSE_KINDS if source.license.of(kind) is not None}
     if len(set(given.values())) == 1:
         return _license_link(next(iter(given.values())))
@@ -388,30 +388,34 @@ def _license_file(summary: _Summary) -> str:
         "with terms of their own, and files with a license of their own, are listed below the table; "
         "`index/files.parquet` (`license`) gives the license of every file.",
         "",
-        "| Dataset | Source | Name | Image | Segmentation | Mesh | NURBS | Link |",
-        "|---|---|---|---|---|---|---|---|",
+        "| Dataset | Source | Name | Image | Segmentation | Mesh | NURBS | Landmarks | Link |",
+        "|---|---|---|---|---|---|---|---|---|",
     ]
     for dataset in summary.datasets:
         for source_id, source in dataset.info.sources.items():
-            cells = [_license_link(source.license.of(kind)) if source.license else "not given" for kind in LICENSE_KINDS]
+            # a kind the source does not provide here is '-'; a source listed only for its subject IDs has no license
+            cells = [_license_link(source.license.of(kind)) if source.license and source.license.of(kind) else "-"
+                     for kind in LICENSE_KINDS]
             lines.append(
                 f"| {dataset.path.name} | [{source_id}]({registry_entry_url(source_id)}) | {source.name} | {' | '.join(cells)} "
                 f"| {source.url or ''} |"
             )
+    # per dataset: a source's collections, and their licenses, are those of the dataset
     subsets = [
-        f"| {source_id} | {name} | {subset.name} | "
+        f"| {dataset.path.name} | {source_id} | {name} | {subset.name} | "
         + " | ".join(_license_link(subset.license.of(kind)) if subset.license and subset.license.of(kind) else "as the source" for kind in LICENSE_KINDS)
         + f" | {subset.url or ''} |"
-        for source_id, source in sorted({sid: src for d in summary.datasets for sid, src in d.info.sources.items()}.items())
-        for name, subset in (source.subsets or {}).items()
+        for dataset in summary.datasets
+        for source_id, source in dataset.info.sources.items()
+        for name, subset in (source.subsets or {}).items() if subset.license  # a collection without files here has none
     ]
     if subsets:
         lines += [
             "",
             "## Collections with licenses of their own",
             "",
-            "| Source | Collection | Name | Image | Segmentation | Mesh | NURBS | Link |",
-            "|---|---|---|---|---|---|---|---|",
+            "| Dataset | Source | Collection | Name | Image | Segmentation | Mesh | NURBS | Landmarks | Link |",
+            "|---|---|---|---|---|---|---|---|---|---|",
             *subsets,
         ]
     overrides = [

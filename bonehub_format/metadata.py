@@ -162,7 +162,10 @@ class SourceInfo(_Metadata):
     country: str | None = Field(None, description="Country of origin")
     release_date: str | None = Field(None, description="Release date (or year) of the source dataset")
     version: str | None = Field(None, description="Version of the source dataset that was converted")
-    license: Licenses | None = Field(None, description="License of each kind of data the source provides")
+    license: Licenses | None = Field(
+        None, description="License of each kind of data the source provides in the dataset; none for a source listed "
+        "only for the subjects' IDs in it"
+    )
     subsets: dict[str, SubsetInfo] | None = Field(
         None, description="Collections inside the source with terms of their own, by the name its files give them"
     )

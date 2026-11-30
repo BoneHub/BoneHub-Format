@@ -104,7 +104,9 @@ class TestEditInPlace(unittest.TestCase):
         self.assertEqual(self.scan.files("segmentation"), [])
         self.assertFalse(layout.data_file(self.scan.path, "segmentation", 1).exists())
         self.assertIsNone(self.origins("segmentation"))
-        self.assertEqual(validate(self.root), [])
+        # the dataset's only segmentation is gone, so its source's segmentation license no longer applies to any file
+        self.assertEqual([p.split(": ", 1)[1] for p in validate(self.root)],
+                         [f"gives a segmentation license for source {support.SOURCE_ID}, which has no segmentation files here."])
 
     def test_an_edit_makes_one_label_at_a_time(self):
         # memory: the layers and one label's box, not a full mask per label (a CADS file has 165 labels)
