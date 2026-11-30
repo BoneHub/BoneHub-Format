@@ -44,11 +44,13 @@ class ConvertedDataset(unittest.TestCase):
         )
         info = json.loads((scan_folder / "scan.json").read_text())
         self.assertEqual(info, {"modality": "CT", "age": 60, "registered_to": "scan-01"})
-        self.assertEqual(json.loads((scan_folder / "image.json").read_text()), {"source": 3, "source_scan_id": "case_2/mr"})
+        self.assertEqual(json.loads((scan_folder / "image.json").read_text()),
+                         {"source": 3, "source_scan_id": "case_2/mr", "source_files": ["source/case_2/mr/image.nii.gz"]})
         segmentation = json.loads((scan_folder / "segmentation-01.json").read_text())
         self.assertEqual(segmentation["labels"], {"FEMUR_LEFT": "source", "FEMUR_RIGHT": "source"})
         mesh = json.loads((scan_folder / "mesh-01.json").read_text())
-        self.assertEqual(mesh, {"source": 3, "source_scan_id": "case_2/mr", "labels": {"FEMUR_LEFT": "derived:test-mesher@1.0"}})
+        self.assertEqual(mesh, {"source": 3, "source_scan_id": "case_2/mr", "source_files": ["source/case_2/mr/FEMUR_LEFT.stl"],
+                                "labels": {"FEMUR_LEFT": "derived:test-mesher@1.0"}})
         subject = json.loads((self.root / "ds-0003" / "sub-000002" / "subject.json").read_text())
         self.assertEqual(subject, {"sources": {"3": "case_2"}, "gender": "F"})
         dataset_info = json.loads((self.root / "ds-0003" / "dataset.json").read_text())

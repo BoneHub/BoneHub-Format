@@ -257,6 +257,12 @@ class FileInfo(_Metadata):
 
     source: int = Field(..., ge=1, description="BoneHub ID of the source the file came from (see dataset.json)")
     source_scan_id: str = Field(..., description="ID of the scan in the source, unique within it, e.g. its relative path")
+    source_files: list[str] | None = Field(
+        None,
+        description="The source files the file was made from, relative to the folder that holds the sources (e.g. "
+        "'0133 CADS-dataset/0037_totalsegmentator/segmentations/s0000/s0000_part_553.nii.gz'); a folder ends in '/', and "
+        "'<folder>/*.nii.gz' stands for many files of one folder",
+    )
     subset: str | None = Field(None, description="The collection of the source the scan belongs to")
     source_split: str | None = Field(None, description="Split of the source dataset, e.g. train, val or test")
     license: str | None = Field(None, description="License of the file, where it differs from its source's (or subset's)")

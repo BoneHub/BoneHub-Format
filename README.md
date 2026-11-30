@@ -98,16 +98,23 @@ unknown), `race` and `ethnicity` (in the words of the source, where it records t
 `postmortem`, `days_from_baseline`, `registered_to`, `remarks`. Everything that can change between scans of a person
 is here, not in subject.json.
 
-**image.json**, **segmentation-NN.json**, **mesh-NN.json**, **nurbs-NN.json**: `source` (its BoneHub ID),
-`source_scan_id`, and where they apply `subset`, `source_split`, `license`, `remarks`, and `labels` (label -> origin):
+**image.json**, **segmentation-NN.json**, **mesh-NN.json**, **nurbs-NN.json**, **landmarks-NN.json**: `source` (its
+BoneHub ID), `source_scan_id`, `source_files` (the source files it was made from), and where they apply `subset`,
+`source_split`, `license`, `remarks`, and `labels` (label -> origin):
 
 ```json
 {
-    "source": 18,
-    "source_scan_id": "AutoPET_01140d52d8_56839.nii.gz",
-    "labels": {"SKULL": "source", "SACRUM": "source", "FEMUR_LEFT": "source"}
+    "source": 133,
+    "source_scan_id": "0037_totalsegmentator/s0000",
+    "source_files": ["0133 CADS-dataset/0037_totalsegmentator/segmentations/s0000/s0000_part_*.nii.gz"],
+    "subset": "0037_totalsegmentator",
+    "labels": {"SACRUM": "source", "FEMUR_LEFT": "source", "SKELETON": "source"}
 }
 ```
+
+- **Source files.** `source_files` gives the files the data was made from, relative to the folder that holds the
+  sources, whose folders are named by BoneHub ID (`0133 CADS-dataset`). A folder ends in `/` (a DICOM series); more than
+  three files of one folder are written as `<folder>/*.nii.gz`. Files that only gave the grid are not listed.
 
 - **Labels and origins.** `labels` maps each label of the file to its origin: `source` (it came with the source
   dataset), `manual` (drawn by hand), `model:<name>@<version>`, or `derived:<tool>@<version>` (computed from another

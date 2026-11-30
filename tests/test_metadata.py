@@ -145,6 +145,30 @@ class TestFileInfo(unittest.TestCase):
             FileInfo(source=1, source_scan_id="a", license="CC BY")
 
 
+class TestSourceFiles(unittest.TestCase):
+    def test_described(self):
+        from bonehub_format.converter import describe_source_files, sources_root
+        self.assertEqual(sources_root(Path("/data/Public/0027 Totalsegmentator/v3.0.0")), Path("/data/Public"))
+        self.assertEqual(sources_root(Path("/tmp/source")), Path("/tmp"))
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            masks = [root / "0027 T" / "s0000" / "segmentations" / f"{name}.nii.gz" for name in "abcde"]
+            for path in masks:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            other = root / "0133 C" / "s0000" / "s0000_part_559.nii.gz"
+            self.assertEqual(describe_source_files([*masks, other, Path("/elsewhere/x.nrrd")], root),
+                             ["0027 T/s0000/segmentations/*.nii.gz", "0133 C/s0000/s0000_part_559.nii.gz", "x.nrrd"])
+            listed = [path.relative_to(root).as_posix() for path in masks[:4]]
+            self.assertEqual(describe_source_files(masks[:4], root), listed)  # not all of the folder: each file
+            organs = [root / "0030 H" / f"case_01_OAR_{name}.seg.nrrd" for name in "abcd"]
+            for path in [*organs, root / "0030 H" / "case_01_IMG_CT.nrrd"]:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            self.assertEqual(describe_source_files(organs, root), ["0030 H/case_01_OAR_*.seg.nrrd"])
+            self.assertEqual(describe_source_files(masks[:3], root), listed[:3])
+
+
 class TestScanInfo(unittest.TestCase):
     def test_fields(self):
         scan = ScanInfo(weight=81, registered_to="scan-02", postmortem=True)

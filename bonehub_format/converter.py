@@ -38,6 +38,7 @@ of them), and scripts that run a conversion need an `if __name__ == "__main__":`
 
 from __future__ import annotations
 
+import fnmatch
 import logging
 import logging.handlers
 import multiprocessing
@@ -111,6 +112,66 @@ def _check_origins(value):
     return value
 
 
+_SOURCE_FOLDER = re.compile(r"\d{4} ")  # a source's folder: its BoneHub ID and name, e.g. '0133 CADS-dataset'
+
+
+def sources_root(dataset_root: Path) -> Path:
+    """The folder that holds the sources' folders: that above the source folder ('0027 Totalsegmentator') that holds
+    `dataset_root`, else the folder above `dataset_root`."""
+    for folder in (Path(dataset_root), *Path(dataset_root).parents):
+        if _SOURCE_FOLDER.match(folder.name):
+            return folder.parent
+    return Path(dataset_root).parent
+
+
+def _pattern(folder: Path, files: list[Path]) -> str | None:
+    """A pattern of file names that matches exactly `files` among the files of `folder`: their common start (up to a
+    '_', '-' or '.'), '*', and their common ending (from a '.'), e.g. 'case_01_OAR_*.seg.nrrd' or '*.nii.gz'; None if
+    there is none."""
+    names = [path.name for path in files]
+    start = os.path.commonprefix(names)
+    start = start[: max(start.rfind(c) for c in "_-.") + 1]
+    ending = os.path.commonprefix([name[::-1] for name in names])[::-1]
+    ending = ending[ending.find("."):] if "." in ending else ""
+    pattern = f"{start}*{ending}"
+    try:
+        matched = {entry.name for entry in folder.iterdir() if entry.is_file() and fnmatch.fnmatchcase(entry.name, pattern)}
+    except OSError:
+        return None
+    return pattern if matched == set(names) else None
+
+
+#: More files than this from one folder are written as a pattern ('<folder>/case_01_OAR_*.seg.nrrd') where one fits.
+MAX_LISTED_FILES = 3
+
+
+def describe_source_files(paths: list[Path], root: Path) -> list[str]:
+    """The source files, relative to `root` (the folder that holds the sources), in their order: a folder ends in '/',
+    and more than MAX_LISTED_FILES files of one folder become '<folder>/<pattern>' where a pattern matches exactly them
+    (_pattern). A path outside `root` is given by its name."""
+    def relative(path: Path) -> str:
+        try:
+            return Path(path).relative_to(root).as_posix()
+        except ValueError:
+            return Path(path).name
+
+    by_folder: dict[Path, list[Path]] = {}
+    for path in paths:
+        by_folder.setdefault(Path(path).parent, []).append(Path(path))
+    described = []
+    for path in paths:
+        path = Path(path)
+        siblings = by_folder[path.parent]
+        pattern = _pattern(path.parent, siblings) if len(siblings) > MAX_LISTED_FILES else None
+        if pattern is not None:
+            entry = f"{relative(path.parent)}/{pattern}"
+        else:
+            entry = relative(path) + ("/" if path.is_dir() else "")
+        if entry not in described:
+            described.append(entry)
+    return described
+
+
 class _ProvidedData(BaseModel):
     """The data one source gives a scan: where its files are, how they are named in the source, under which terms."""
 
@@ -123,6 +184,12 @@ class _ProvidedData(BaseModel):
     mesh_paths: list[Path] | None = Field(None, description="Source files of the meshes")
     nurbs_paths: list[Path] | None = Field(None, description="Source files of the NURBS surfaces")
     landmarks_paths: list[Path] | None = Field(None, description="Source files of the landmarks")
+    source_files: dict[str, list[Path]] = Field(
+        default_factory=dict,
+        description="Kind ('image', 'segmentation', 'mesh', ...) -> the source files its data is made from, recorded in "
+        "its JSON file (source_files); by default image_path and the kind's paths. Give it where those paths hold other "
+        "files too, e.g. the CT that only gives the grid, or the image the labels are moved onto.",
+    )
     segmentation_origin: Origin = Field("source", description="Origin of every label, or label -> origin")
     mesh_origin: Origin = Field("source", description="Origin of every mesh, or label -> origin")
     nurbs_origin: Origin = Field("source", description="Origin of every NURBS surface, or label -> origin")
@@ -177,9 +244,11 @@ class ScanSource(_ProvidedData):
                 raise ValueError("A scan with data of the converted source needs its source_scan_id.")
             if not self.contributions:
                 raise ValueError("A scan needs a source_scan_id or at least one contribution.")
-        sources = [c.source_id for c in self.contributions]
-        if len(set(sources)) != len(sources):
-            raise ValueError(f"Scan '{self.key}' has two contributions of the same source: {sources}.")
+        given = [(c.source_id, c.source_scan_id, *(tuple(map(str, getattr(c, f"{kind}_paths") or ()))
+                                                   for kind in ("segmentation", *layout.FOLDER_KINDS)))
+                 for c in self.contributions]
+        if len(set(given)) != len(given):  # a source may give several files, but not the same ones twice
+            raise ValueError(f"Scan '{self.key}' has the same contribution twice: {[c.source_id for c in self.contributions]}.")
         images = (self.image_path is not None) + sum(c.image_path is not None for c in self.contributions)
         if images > 1:
             raise ValueError(f"Scan '{self.key}' has {images} images; a scan has one.")
@@ -395,6 +464,7 @@ class DatasetConverter:
         description: str | None = None,
     ):
         self.dataset_root = Path(dataset_root)
+        self.sources_root = sources_root(self.dataset_root)
         self.source_id = source_id
         self.dataset_info = DatasetInfo(
             name=name or source.name, description=description, sources={source_id: source, **(other_sources or {})}
@@ -633,9 +703,13 @@ class DatasetConverter:
         where = f"Scan '{data.source_scan_id}' of source {source_id}"
 
         def file_info(kind: str, model=FileInfo):
+            given = data.source_files.get(kind)
+            if given is None:
+                given = [data.image_path] if kind == "image" else getattr(data, f"{kind}_paths") or []
             return model(
                 source=source_id,
                 source_scan_id=data.source_scan_id,
+                source_files=describe_source_files(given, self.sources_root) or None,
                 subset=data.subset,
                 source_split=data.source_split,
                 license=data.license.of(kind) if data.license else None,
