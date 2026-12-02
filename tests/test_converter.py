@@ -163,6 +163,20 @@ class TestMergedScans(unittest.TestCase):
 
         self._assert_on_the_image_grid(self._convert_with_moved_labels("nudged", nudge))
 
+    def test_a_provider_mask_whose_header_rounds_the_spacing_is_given_the_image_grid(self):
+        def rounded(labels):
+            labels.SetSpacing(tuple(s * 1.03 for s in labels.GetSpacing()))  # the same voxels; 0.7 for 0.703125
+            return labels
+
+        root = self._convert_with_moved_labels("rounded", rounded)
+        self._assert_on_the_image_grid(root)
+        scan = Database(root).dataset(3).subject(1).scan(1)
+        image = sitk.ReadImage(str(scan.path / layout.IMAGE_FILE))
+        for data in scan.files("segmentation"):
+            self.assertEqual(read_segmentation(data.path)[0][0].GetSpacing(), image.GetSpacing())
+        log = next((root / "logs").glob("ds-0003_*.log")).read_text()
+        self.assertIn("it has the image's voxels and is given its grid", log)
+
     def test_a_source_missing_from_dataset_json_is_a_problem(self):
         root = self.tmp / "without-provider"
         shutil.copytree(self.root, root)
@@ -210,6 +224,21 @@ class TestConverterRuns(unittest.TestCase):
         self.assertIsNotNone(info.sources[support.SOURCE_ID].license)
         self.assertEqual(Database(self.root).dataset(1).subject(1).info.sources[support.PROVIDER_ID], "provider-a")
         self.assertEqual(validate(self.root, publishing=False), [])
+
+    def test_a_source_no_subject_draws_on_is_not_listed(self):
+        def read(dataset_root):
+            subjects = support.read_dataset_with_contributions(dataset_root)
+            for subject in subjects:
+                subject.other_sources = {}
+                for scan in subject.scans:
+                    scan.contributions = []
+            return subjects
+
+        source = support.make_source(self.tmp / "source", {"a": ["ct"]})
+        converter = support.SyntheticConverter(source, contributions=True)  # describes the provider
+        converter.custom_data_handlers.read_dataset = read
+        converter.export_to_bonehub_format(self.root, 1, num_workers=1, verbose=False)
+        self.assertEqual(list(Database(self.root).dataset(1).info.sources), [support.SOURCE_ID])
 
     def test_failed_subject_leaves_no_folder_and_resume_converts_it(self):
         source = support.make_source(self.tmp / "source", {"a": ["ct"], support.FAIL_ON: ["ct"], "c": ["ct"]})

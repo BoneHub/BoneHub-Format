@@ -141,7 +141,9 @@ BoneHub ID), `source_scan_id`, `source_files` (the source files it was made from
 - **Segmentations** are NRRD files on the grid of the image, whose voxels hold segment numbers and whose header maps
   them to labels (see [Segmentation files](#segmentation-files)). A mask that holds the image's voxels in another order
   (an axis stored flipped) or with an origin off by less than half a voxel (header rounding) is written again on the
-  image grid at conversion, which moves no label; a mask on any other grid fails the subject.
+  image grid at conversion, which moves no label. So is one with the image's size, axes and origin whose header gives
+  another spacing (rounded, or computed otherwise from a DICOM series with uneven slice gaps): it holds the image's
+  voxels, slice for slice, and the conversion log says so. A mask on any other grid fails the subject.
 - **Meshes** (`.stl`) and **NURBS surfaces** (`.iges`, `.step`) are in the physical space of the image, in LPS and
   millimetres, one file per label and file type. A scan keeps them in `mesh-NN/` and `nurbs-NN/`; the zips of these
   folders are what gets published. A scan without an image (e.g. of a source that publishes only meshes) has meshes in

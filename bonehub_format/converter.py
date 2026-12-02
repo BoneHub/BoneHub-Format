@@ -273,12 +273,17 @@ def natural_key(text: str) -> list:
     return [int(part) if i % 2 else part.lower() for i, part in enumerate(re.split(r"(\d+)", text))]
 
 
-def _drop_licenses_of_sources_without_data(info: DatasetInfo, source_id: int, subjects: list[SubjectSource]) -> None:
-    """Clear the license of each source (and subset) of the dataset that gives none of its scans data: such a source is
-    listed only for the subjects' IDs in it (SubjectSource.other_sources), and no file is under its license."""
+def _sources_in_use(info: DatasetInfo, source_id: int, subjects: list[SubjectSource]) -> None:
+    """Keep in the dataset's information the sources its subjects name (SubjectSource.other_sources) or take data from,
+    and clear the license of each source (and subset) that gives none of the scans data: such a source is listed only
+    for the subjects' IDs in it, and no file is under its license. A converter may describe sources that only some
+    subjects draw on; the others are left out."""
     giving = {(source_id, scan.subset) for subject in subjects for scan in subject.scans if scan.has_data()}
     giving |= {(c.source_id, c.subset) for subject in subjects for scan in subject.scans for c in scan.contributions
                if c.has_data()}
+    named = {source_id} | {key for subject in subjects for key in subject.other_sources}
+    named |= {c.source_id for subject in subjects for scan in subject.scans for c in scan.contributions}
+    info.sources = {key: source for key, source in info.sources.items() if key in named}
     for key, source in info.sources.items():
         if not any(given == key for given, _ in giving):
             source.license = None
@@ -369,15 +374,28 @@ def _voxel_map(image_grid: tuple, other_grid: tuple) -> np.ndarray | None:
     return np.column_stack([matrix, offset])
 
 
-def _align_to_image(scan_path: Path) -> None:
+def _same_voxels_other_spacing(image_grid: tuple, other_grid: tuple) -> bool:
+    """Whether another grid has the image's size, axes and origin (to within half a voxel) and differs only in its
+    spacing: the same voxels, whose header gives the spacing otherwise (rounded, e.g. 0.7 for 0.703125, or computed
+    another way from a DICOM series with uneven gaps between its slices)."""
+    size, spacing, origin, direction = image_grid
+    other_size, _, other_origin, other_direction = other_grid
+    offset = np.linalg.inv(direction * spacing) @ (other_origin - origin)
+    return (np.array_equal(size, other_size) and np.abs(direction - other_direction).max() < 1e-3
+            and np.abs(offset).max() < 0.5)
+
+
+def _align_to_image(scan_path: Path) -> list[str]:
     """Put each segmentation on the grid of the scan's image, so that the data of all sources describe the same
     voxels. A segmentation that holds the image's voxels in another order (a flipped axis) or with a slightly
     different origin (less than half a voxel: header rounding) is written again on the image grid; nearest-neighbour
-    resampling then moves each voxel to its image voxel without changing any label. Raise if a segmentation is on
-    another grid."""
+    resampling then moves each voxel to its image voxel without changing any label. One with the image's size, axes
+    and origin but another spacing in its header holds the image's voxels too, and is given the image's grid voxel for
+    voxel (_same_voxels_other_spacing); the warnings returned say so. Raise if a segmentation is on another grid."""
+    warnings = []
     image = scan_path / layout.IMAGE_FILE
     if not image.is_file():
-        return
+        return warnings
     image_grid = _grid(image)
     for entry in sorted(scan_path.iterdir()):
         parsed = layout.parse_scan_entry(entry.name)
@@ -386,6 +404,17 @@ def _align_to_image(scan_path: Path) -> None:
         path = entry
         other_grid = _grid(path)
         voxel_map = _voxel_map(image_grid, other_grid)
+        if voxel_map is None and _same_voxels_other_spacing(image_grid, other_grid):
+            layers, segments = read_segmentation(path)
+            size, spacing, origin, direction = image_grid
+            for numbers in layers:
+                numbers.SetSpacing(spacing.tolist())
+                numbers.SetOrigin(origin.tolist())
+                numbers.SetDirection(direction.ravel().tolist())
+            write_indexed_segmentation([sitk.GetArrayViewFromImage(n) for n in layers], segments, layers[0], path)
+            warnings.append(f"{path.name} in '{scan_path}': its header's spacing {other_grid[1].round(4).tolist()} is "
+                            f"not the image's {spacing.round(4).tolist()}; it has the image's voxels and is given its grid.")
+            continue
         if voxel_map is None:
             raise ValueError(
                 f"{path.name} in '{scan_path}' is not on the grid of the scan's image: size, spacing, "
@@ -411,6 +440,7 @@ def _align_to_image(scan_path: Path) -> None:
             for numbers in layers
         ]
         write_indexed_segmentation([sitk.GetArrayViewFromImage(a) for a in aligned], segments, aligned[0], path)
+    return warnings
 
 
 def _exit_when_parent_dies() -> None:
@@ -579,7 +609,7 @@ class DatasetConverter:
 
         info = self.dataset_info.model_copy(deep=True)
         info.schema_version = SCHEMA_VERSION
-        _drop_licenses_of_sources_without_data(info, self.source_id, subjects)
+        _sources_in_use(info, self.source_id, subjects)
         info.save(dataset_path / layout.DATASET_JSON)
         self.logger.info(f"Writing '{dataset_path}'...")
 
@@ -706,7 +736,8 @@ class DatasetConverter:
         numbers = dict.fromkeys(layout.LABELED_KINDS, 0)  # the files of each kind written so far
         for source_id, data, handlers in parts:
             self._export_provided(data, handlers, scan_path, source_id, numbers)
-        _align_to_image(scan_path)
+        for warning in _align_to_image(scan_path):
+            self.logger.warning(warning)
         if scan.registered_to is not None:
             info.registered_to = scan_names[scan.registered_to]
         pack_scan(scan_path)
