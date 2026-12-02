@@ -135,7 +135,9 @@ def _pattern(folder: Path, files: list[Path]) -> str | None:
     ending = ending[ending.find("."):] if "." in ending else ""
     pattern = f"{start}*{ending}"
     try:
-        matched = {entry.name for entry in folder.iterdir() if entry.is_file() and fnmatch.fnmatchcase(entry.name, pattern)}
+        # one listing; the entry type comes with it (a stat per file is slow on a network share of thousands of files)
+        with os.scandir(folder) as entries:
+            matched = {entry.name for entry in entries if fnmatch.fnmatchcase(entry.name, pattern) and entry.is_file()}
     except OSError:
         return None
     return pattern if matched == set(names) else None
@@ -158,11 +160,11 @@ def describe_source_files(paths: list[Path], root: Path) -> list[str]:
     by_folder: dict[Path, list[Path]] = {}
     for path in paths:
         by_folder.setdefault(Path(path).parent, []).append(Path(path))
+    patterns = {folder: _pattern(folder, files) for folder, files in by_folder.items() if len(files) > MAX_LISTED_FILES}
     described = []
     for path in paths:
         path = Path(path)
-        siblings = by_folder[path.parent]
-        pattern = _pattern(path.parent, siblings) if len(siblings) > MAX_LISTED_FILES else None
+        pattern = patterns.get(path.parent)
         if pattern is not None:
             entry = f"{relative(path.parent)}/{pattern}"
         else:
