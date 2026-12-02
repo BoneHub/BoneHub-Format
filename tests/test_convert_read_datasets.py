@@ -91,6 +91,10 @@ class TestMultimodalHC(_ConvertAndRead, unittest.TestCase):
     converter, source, dataset_id = "MultimodalHC", "0183 Multimodal-HC", 183
 
 
+class TestMSD(_ConvertAndRead, unittest.TestCase):
+    converter, source, dataset_id = "MSD", "0041 MSD", 41
+
+
 class TestOpenSkeleton(_ConvertAndRead, unittest.TestCase):
     converter, source, dataset_id = "OpenSkeleton", "0176 OpenSkeleton", 176
 
