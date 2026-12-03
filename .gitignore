@@ -223,3 +223,6 @@ temp_*
 
 # graphify
 graphify-out/
+
+# the 3D Slicer extension, its own repository, cloned here
+/Database-Viewer-3DSlicer-Extension/

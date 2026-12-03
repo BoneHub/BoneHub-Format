@@ -422,6 +422,7 @@ published label keeps its name and meaning, and what it covers among published l
 | --- | --- |
 | [Quality-Check-Server](https://github.com/BoneHub/Quality-Check-Server) | Dockerised server for the quality check of a database: it hands out scans to reviewers in the browser and to editors in 3D Slicer, and writes approved corrections into the database |
 | [Quality-Check-3DSlicer-Extension](https://github.com/BoneHub/Quality-Check-3DSlicer-Extension) | 3D Slicer extension editors use to fetch, correct and submit segmentations |
+| [Database-Viewer-3DSlicer-Extension](https://github.com/BoneHub/Database-Viewer-3DSlicer-Extension) | 3D Slicer extension that lists what a scan folder holds and loads the chosen image, segmentations, meshes and landmarks (or some of their labels) |
 
 ## License
 MIT
