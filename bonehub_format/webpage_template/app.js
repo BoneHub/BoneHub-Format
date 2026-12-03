@@ -146,19 +146,45 @@ document.addEventListener("focusout", () => {
     tooltip.hidden = true;
 });
 
+// ------------------------------------------------------------------------------------------------ expandable lists
+
+// A list of more than LIST_SHOWN + 2 items shows its first LIST_SHOWN and a button that shows the rest (a list only a
+// little longer is shown whole). Each item is wrapped in a box that does not take part in the layout (display:
+// contents), so the items stay cells of the grid or rows of the list they are in.
+const LIST_SHOWN = 8;
+
+/** The items (HTML) of a list, the ones past LIST_SHOWN folded away behind a button; noun: what the items are. */
+function expandable(items, noun) {
+    const folded = items.length > LIST_SHOWN + 2;
+    const html = items.map((item, i) => `<div class="list-item${folded && i >= LIST_SHOWN ? " list-extra" : ""}">${item}</div>`).join("");
+    if (!folded) return html;
+    return `${html}<button type="button" class="list-toggle" aria-expanded="false" data-total="${items.length}" data-noun="${esc(noun)}">${toggleText(items.length, noun)}</button>`;
+}
+
+const toggleText = (total, noun) => `Show all ${fmt(total)} ${noun}`;
+
+document.addEventListener("click", (event) => {
+    const button = event.target.closest(".list-toggle");
+    if (!button) return;
+    const open = button.parentElement.classList.toggle("list-expanded");
+    button.setAttribute("aria-expanded", String(open));
+    button.textContent = open ? "Show fewer" : toggleText(Number(button.dataset.total), button.dataset.noun);
+});
+
 // --------------------------------------------------------------------------------------------------------- overview
 
-function barRows(rows, max) {
-    // rows: [{label, value, valueText, tip}]
-    return rows
-        .map(
+function barRows(rows, max, noun) {
+    // rows: [{label, value, valueText, tip}]; noun: what the rows are (a long list is folded, see expandable)
+    return expandable(
+        rows.map(
             (row) => `<div class="bar-label" title="${esc(row.label)}">${esc(row.label)}</div>
             <div class="bar-track" tabindex="0" data-tip="${esc(row.tip)}" aria-label="${esc(row.label)}: ${esc(row.valueText ?? fmt(row.value))}">
                 <div class="bar" style="width:${max ? Math.max((row.value / max) * 85, row.value ? 0.6 : 0) : 0}%"></div>
                 <span class="bar-value">${esc(row.valueText ?? fmt(row.value))}</span>
             </div>`
-        )
-        .join("");
+        ),
+        noun
+    );
 }
 
 function renderOverview() {
@@ -190,7 +216,8 @@ function renderOverview() {
             valueText: `${fmt(withKind[kind])} (${scans.length ? Math.round((withKind[kind] / scans.length) * 100) : 0}%)`,
             tip: `<strong>${KIND_NAMES[kind]}</strong><br>${fmt(withKind[kind])} of ${fmt(scans.length)} scans`,
         })),
-        scans.length
+        scans.length,
+        "types of data"
     );
 
     const datasets = [...site.datasets].sort((a, b) => b.scans - a.scans);
@@ -200,7 +227,8 @@ function renderOverview() {
             value: d.scans,
             tip: `<strong>${esc(d.name)}</strong> (${esc(d.folder)})<br>${fmt(d.subjects)} subjects, ${fmt(d.scans)} scans<br>Sources: ${d.sources.map((s) => `${s[0]} ${esc(s[1])}`).join("; ")}`,
         })),
-        datasets.length ? datasets[0].scans : 0
+        datasets.length ? datasets[0].scans : 0,
+        "datasets"
     );
 
     const sexes = { M: 0, F: 0, unknown: 0 };
@@ -220,7 +248,8 @@ function renderOverview() {
     const modalityRows = [...modalities.entries()].sort((a, b) => b[1] - a[1]);
     document.getElementById("chart-modality").innerHTML = barRows(
         modalityRows.map(([name, count]) => ({ label: name, value: count, tip: `<strong>${esc(name)}</strong><br>${fmt(count)} scans` })),
-        modalityRows.length ? modalityRows[0][1] : 0
+        modalityRows.length ? modalityRows[0][1] : 0,
+        "modalities"
     );
 
     const bins = Array.from({ length: 10 }, (_, i) => ({ from: i * 10, count: 0 }));
@@ -267,7 +296,8 @@ function renderStructures(scans) {
             value: perSection[i],
             tip: `<strong>${esc(sections[i])}</strong><br>${fmt(perSection[i])} scans, ${labelsIn[i].length} structures`,
         })),
-        Math.max(0, ...perSection)
+        Math.max(0, ...perSection),
+        "body regions"
     );
     document.getElementById("structure-summary").textContent = `All ${fmt(total)} structures`;
 
@@ -275,18 +305,20 @@ function renderStructures(scans) {
     const groups = document.getElementById("structure-groups");
     groups.innerHTML = shown
         .map(
-            (section) => `<details class="structure-group"><summary>${esc(sections[section])}<span class="count">${labelsIn[section].length}</span></summary><div class="bars">${labelsIn[section]
-                .map((label) => {
+            (section) => `<details class="structure-group"><summary>${esc(sections[section])}<span class="count">${labelsIn[section].length}</span></summary><div class="bars">${expandable(
+                labelsIn[section].map((label) => {
                     const search = esc(SEARCH_TEXT[label]);
                     return `<div class="bar-label" data-search="${search}">${esc(PRETTY[label])}</div>
                     <div class="bar-track" data-search="${search}" data-tip="<strong>${esc(PRETTY[label])}</strong> (${esc(LABELS[label])})<br>${fmt(perLabel[label])} scans">
                         <div class="bar" style="width:${(perLabel[label] / maxLabel) * 85}%"></div><span class="bar-value">${fmt(perLabel[label])}</span></div>`;
-                })
-                .join("")}</div></details>`
+                }),
+                "structures"
+            )}</div></details>`
         )
         .join("");
     document.getElementById("structure-search").addEventListener("input", (event) => {
         const words = event.target.value.toLowerCase().split(/\s+/).filter(Boolean);
+        groups.classList.toggle("searching", words.length > 0); // a search shows every structure it finds, folded or not
         for (const group of groups.querySelectorAll(".structure-group")) {
             let visible = 0;
             for (const cell of group.querySelectorAll("[data-search]")) {
@@ -321,7 +353,7 @@ const downloadSize = site.scans.map((scan) => scan.files.reduce((sum, f) => sum 
 
 // The facets: within a facet the ticked values are alternatives (any of them), except where a scan must have them all.
 const FACETS = [
-    { id: "dataset", title: "Dataset", values: (i) => [site.scans[i].dataset], name: (v) => site.datasets[v].name, all: false },
+    { id: "dataset", title: "Dataset", noun: "datasets", values: (i) => [site.scans[i].dataset], name: (v) => site.datasets[v].name, all: false },
     { id: "kind", title: "Has all of", values: (i) => [...scanKinds[i]], name: (v) => KIND_NAMES[v], all: true, order: KINDS },
     { id: "access", title: "Access", values: (i) => (publishedImage[i] ? ["published"] : []), name: () => "Image can be downloaded", all: true },
     { id: "modality", title: "Modality", values: (i) => [site.scans[i].modality || ""], name: (v) => v || "Unknown", all: false },
@@ -366,7 +398,6 @@ function facetOptions(facet) {
     });
     let keys = [...counts.keys()];
     if (facet.order) keys = facet.order.filter((v) => counts.has(v));
-    else if (facet.id === "dataset") keys.sort((a, b) => a - b);
     else keys.sort((a, b) => counts.get(b) - counts.get(a));
     return keys;
 }
@@ -376,9 +407,10 @@ function renderFilters() {
     for (const facet of FACETS) {
         const options = facetOptions(facet);
         if (!options.length || (facet.optional && options.length === 1 && options[0] === "")) continue;
-        groups.push(`<fieldset class="filter-group"><legend>${facet.title}</legend>${options
-            .map((value) => `<label class="filter-option"><input type="checkbox" data-facet="${facet.id}" value="${esc(value)}"><span class="option-name">${esc(facet.name(value))}</span><span class="count" data-count="${facet.id}:${esc(value)}"></span></label>`)
-            .join("")}</fieldset>`);
+        groups.push(`<fieldset class="filter-group"><legend>${facet.title}</legend>${expandable(
+            options.map((value) => `<label class="filter-option"><input type="checkbox" data-facet="${facet.id}" value="${esc(value)}"><span class="option-name">${esc(facet.name(value))}</span><span class="count" data-count="${facet.id}:${esc(value)}"></span></label>`),
+            facet.noun || "options"
+        )}</fieldset>`);
     }
     for (const numeric of NUMERIC) {
         if (!site.scans.some((scan) => scan[numeric.id] != null)) continue;
@@ -680,15 +712,13 @@ function cardHtml(scan, details) {
     const subjectIds = Object.entries(info.subjectSources || {})
         .map(([id, value]) => `${sourceName(Number(id), details)}: <code>${esc(value)}</code>`)
         .join("<br>");
-    const sources = details.sources
-        .map((s) => {
+    const sources = details.sources.map((s) => {
             const licenses = Object.entries(s.licenses || {}).map(([kind, license]) => `${KIND_NAMES[kind]}: ${esc(license)}`).join(" · ");
             const links = [s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">Data</a>` : null,
                 s.paper ? `<a href="${esc(s.paper)}" target="_blank" rel="noopener noreferrer">Paper</a>` : null,
                 `<a href="${registryUrl(s.id)}" target="_blank" rel="noopener noreferrer">Registry entry</a>`].filter(Boolean).join(" · ");
             return `<div class="source"><div class="source-name">${esc(s.name)} <span class="muted">(${s.id})</span></div><div class="muted">${licenses}</div><div>${links}</div></div>`;
-        })
-        .join("");
+        });
     return `
         <section class="card-section">
             <div class="downloads">${downloadButtons(scan)}</div>
@@ -734,7 +764,7 @@ function cardHtml(scan, details) {
                 ["Description", details.dataset.description ? esc(details.dataset.description) : null],
             ])}
             <h4 class="sources-heading">Sources</h4>
-            ${sources}
+            <div class="source-list">${expandable(sources, "sources")}</div>
         </section>`;
 }
 

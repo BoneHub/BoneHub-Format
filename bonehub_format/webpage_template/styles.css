@@ -1103,3 +1103,52 @@ a.dl:hover {
     font-size: 0.9rem;
     margin-bottom: 4px;
 }
+
+/* Long lists (expandable() in app.js): the items past the first few are folded away behind a button */
+.list-item {
+    display: contents;
+}
+
+.list-item.list-extra {
+    display: none;
+}
+
+.list-expanded > .list-item.list-extra,
+.list-item.list-extra:has(input:checked),
+.searching .list-item.list-extra {
+    display: contents;
+}
+
+.searching .list-toggle {
+    display: none;
+}
+
+.list-toggle {
+    grid-column: 1 / -1;
+    justify-self: start;
+    margin-top: 4px;
+    padding: 2px 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--link);
+    cursor: pointer;
+}
+
+.list-toggle:hover {
+    text-decoration: underline;
+}
+
+.list-toggle::after {
+    content: " ▾";
+}
+
+.list-expanded > .list-toggle::after {
+    content: " ▴";
+}
+
+.filter-group legend + .list-item > * {
+    clear: both;
+}
