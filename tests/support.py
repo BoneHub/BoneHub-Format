@@ -118,25 +118,39 @@ def export_mesh(scan: ScanSource, output_folder: Path) -> None:
         shutil.copyfile(path, output_folder / path.name)
 
 
-#: The landmarks every scan of the landmark converter gets: a sphere, two raters' points, an axis, an area patch.
+#: The landmarks every set of the landmark converter holds: a sphere, a point, an axis, an area patch.
 LANDMARKS = [
     {"name": "LANDMARK_FEMUR_HEAD_CENTER_LEFT", "type": "sphere", "center": [4.0, 5.0, 2.0], "radius": 1.5,
      "source_name": "femur head"},
-    {"name": "LANDMARK_FEMUR_GREATER_TROCHANTER_LEFT", "type": "point", "position": [7.0, 6.5, 3.0], "rater": 1},
-    {"name": "LANDMARK_FEMUR_GREATER_TROCHANTER_LEFT", "type": "point", "position": [7.2, 6.4, 3.1], "rater": 2},
+    {"name": "LANDMARK_FEMUR_GREATER_TROCHANTER_LEFT", "type": "point", "position": [7.0, 6.5, 3.0]},
     {"name": "LANDMARK_KNEE_JOINT_FLEXION_AXIS_LEFT", "type": "line", "points": [[1.0, 1.0, 9.0], [9.0, 1.0, 9.0]]},
     {"name": "LANDMARK_GLUTEUS_MEDIUS_ORIGIN_LEFT", "type": "area", "file": "LANDMARK_GLUTEUS_MEDIUS_ORIGIN_LEFT.stl",
      "element": "anterior"},
 ]
 
 
+#: The raters and sessions of the landmark converter: two raters, the first in two sessions, the second in one.
+RATER_SESSIONS = [("1", 1), ("1", 2), ("2", 1)]
+
+
 def read_dataset_with_landmarks(dataset_root: Path) -> list[SubjectSource]:
-    """read_dataset, with landmarks on every scan (the same mesh file stands in for the area patch)."""
+    """read_dataset, with a set of landmarks on every scan per rater and session (RATER_SESSIONS), each a contribution
+    of the converted source (the same mesh file stands in for the area patch)."""
     subjects = read_dataset(dataset_root)
     for subject in subjects:
         for scan in subject.scans:
-            scan.landmarks_paths = scan.mesh_paths
-            scan.landmarks_origin = "manual"
+            scan.contributions = [
+                Contribution(
+                    source_id=SOURCE_ID,
+                    source_scan_id=scan.source_scan_id,
+                    landmarks_paths=scan.mesh_paths,
+                    landmarks_origin="manual",
+                    rater=rater,
+                    session=session,
+                    handlers=CustomDataHandlers(export_landmarks=export_landmarks),
+                )
+                for rater, session in RATER_SESSIONS
+            ]
     return subjects
 
 

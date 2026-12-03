@@ -130,6 +130,8 @@ def site_data(index_dir: Path) -> tuple[dict, dict[str, dict]]:
                                 "published": row["published"],
                                 "source": row["source"],
                                 "license": row["license"],
+                                "rater": row["rater"],
+                                "session": row["session"],
                             }
                         )
                         for row in files_of[scan["scan"]]

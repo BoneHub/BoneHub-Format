@@ -6,7 +6,7 @@ import zipfile
 from pathlib import Path
 
 import support
-from bonehub_format import Database, LabelMap, geometry_of, is_landmark, landmark_on, pack, unpack, validate
+from bonehub_format import Database, LabelMap, geometry_of, is_landmark, landmark_on, validate
 from bonehub_format.landmarks import problems, read_landmarks, write_landmarks
 
 
@@ -40,7 +40,7 @@ class TestTheFormat(unittest.TestCase):
             ({"name": "LANDMARK_FEMUR_HEAD_CENTER_LEFT", "type": "sphere", "center": [0, 0, 0], "radius": -1}, "positive"),
             ({"name": "LANDMARK_RADIUS_COORDINATE_SYSTEM_LEFT", "type": "frame", "origin": [0, 0, 0],
               "axes": [[1, 0, 0], [1, 0, 0], [0, 0, 1]]}, "orthonormal"),
-            ({"name": "LANDMARK_FEMUR_GREATER_TROCHANTER_LEFT", "type": "point", "position": [0, 0, 0], "rater": 0}, "positive integer"),
+            ({"name": "LANDMARK_FEMUR_GREATER_TROCHANTER_LEFT", "type": "point", "position": [0, 0, 0], "rater": 1}, "unknown fields"),
             ({"name": "LANDMARK_FEMUR_GREATER_TROCHANTER_LEFT", "type": "point", "position": [0, 0, 0], "colour": "red"}, "unknown fields"),
             ({"name": "LANDMARK_GLUTEUS_MEDIUS_ORIGIN_LEFT", "type": "area", "file": "areas.nrrd"}, "names a file the folder does not hold"),
             ({"name": "LANDMARK_GLUTEUS_MEDIUS_ORIGIN_LEFT", "type": "area", "file": "LANDMARK_GLUTEUS_MINIMUS_ORIGIN_LEFT.stl"}, "another landmark"),
@@ -52,7 +52,7 @@ class TestTheFormat(unittest.TestCase):
 
     def test_write_and_read(self):
         with tempfile.TemporaryDirectory() as tmp:
-            folder = Path(tmp) / "landmarks-01"
+            folder = Path(tmp) / "written"
             with self.assertRaises(ValueError):  # the area's STL is not there yet
                 write_landmarks(folder, support.LANDMARKS)
             (folder / "LANDMARK_GLUTEUS_MEDIUS_ORIGIN_LEFT.stl").write_bytes(b"solid x\nendsolid x\n")
@@ -74,28 +74,37 @@ class TestAConvertedDataset(unittest.TestCase):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def test_files(self):
-        info = json.loads((self.scan / "landmarks-01.json").read_text())
-        self.assertEqual(info["labels"], {
-            "LANDMARK_FEMUR_HEAD_CENTER_LEFT": "manual", "LANDMARK_FEMUR_GREATER_TROCHANTER_LEFT": "manual",
-            "LANDMARK_KNEE_JOINT_FLEXION_AXIS_LEFT": "manual", "LANDMARK_GLUTEUS_MEDIUS_ORIGIN_LEFT": "manual"})
-        with zipfile.ZipFile(self.scan / "landmarks-01.zip") as archive:
-            self.assertEqual(sorted(archive.namelist()), ["LANDMARK_GLUTEUS_MEDIUS_ORIGIN_LEFT.stl", "landmarks.json"])
+        folder = self.scan / "landmarks"
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), [
+            f"landmarks-0{n}.{suffix}" for n in (1, 2, 3) for suffix in ("json", "zip")])  # zips only: no folders
+        for number, (rater, session) in enumerate(support.RATER_SESSIONS, start=1):
+            info = json.loads((folder / f"landmarks-0{number}.json").read_text())
+            self.assertEqual((info["rater"], info["session"]), (rater, session))
+            self.assertEqual(info["labels"], {
+                "LANDMARK_FEMUR_HEAD_CENTER_LEFT": "manual", "LANDMARK_FEMUR_GREATER_TROCHANTER_LEFT": "manual",
+                "LANDMARK_KNEE_JOINT_FLEXION_AXIS_LEFT": "manual", "LANDMARK_GLUTEUS_MEDIUS_ORIGIN_LEFT": "manual"})
+            with zipfile.ZipFile(folder / f"landmarks-0{number}.zip") as archive:
+                self.assertEqual(sorted(archive.namelist()), ["LANDMARK_GLUTEUS_MEDIUS_ORIGIN_LEFT.stl", "geometry.json"])
 
     def test_reader_and_validation(self):
         scan = Database(self.root).dataset(1).subject(1).scan(1)
-        [landmarks] = scan.files("landmarks")
-        self.assertEqual(landmarks.landmarks(), support.LANDMARKS)
+        files = scan.files("landmarks")
+        self.assertEqual([(f.number, f.rater, f.session) for f in files], [
+            (n, rater, session) for n, (rater, session) in enumerate(support.RATER_SESSIONS, start=1)])
+        self.assertEqual(files[0].landmarks(), support.LANDMARKS)
         self.assertIn("LANDMARK_FEMUR_HEAD_CENTER_LEFT", scan.labels("landmarks"))
         self.assertEqual(validate(self.root), [])
-        shutil.rmtree(self.scan / "landmarks-01")  # as downloaded: the zip only
-        self.assertEqual(landmarks.landmarks(), support.LANDMARKS)
-        self.assertEqual(validate(self.root), [])
-        unpack(self.root)
-        self.assertTrue((self.scan / "landmarks-01" / "landmarks.json").is_file())
-        self.assertEqual(pack(self.root), [])
+
+    def test_an_unpacked_folder_is_reported(self):
+        folder = self.scan / "landmarks" / "landmarks-01"
+        folder.mkdir()
+        try:
+            self.assertTrue(any("not a landmarks file of a scan" in p for p in validate(self.root)))
+        finally:
+            folder.rmdir()
 
     def test_a_landmark_in_a_segmentation_is_reported(self):
-        path = self.scan / "landmarks-01.json"
+        path = self.scan / "landmarks" / "landmarks-01.json"
         original = path.read_text()
         try:
             info = json.loads(original)

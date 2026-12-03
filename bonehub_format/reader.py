@@ -3,7 +3,7 @@
     database = Database("path/to/database")
     for scan in database.scans():
         print(scan.key, scan.info.modality, scan.image_path)
-        for segmentation in scan.files("segmentation"):     # segmentation-01.nrrd, segmentation-02.nrrd, ...
+        for segmentation in scan.files("segmentation"):     # segmentation/segmentation-01.nrrd, ...
             print(segmentation.path, segmentation.source, segmentation.labels, segmentation.license())
         for mesh in scan.files("mesh"):
             for label, files in mesh.model_files().items():
@@ -138,14 +138,14 @@ class Subject:
 
 
 class DataFile:
-    """A data file of a scan and its JSON file: the image (number None), or segmentation-NN, mesh-NN, nurbs-NN or
-    landmarks-NN."""
+    """A data file of a scan and its JSON file, in the folder of its kind: the image (number None), or segmentation-NN,
+    mesh-NN, nurbs-NN or landmarks-NN."""
 
     def __init__(self, scan: Scan, kind: str, number: int | None = None):
         self.scan = scan
         self.kind = kind
         self.number = number
-        self.path = layout.data_file(scan.path, kind, number)  # what is published: image.nii.gz, segmentation-01.nrrd, mesh-01.zip
+        self.path = layout.data_file(scan.path, kind, number)  # image/image.nii.gz, segmentation/segmentation-01.nrrd, mesh/mesh-01.zip
         self.json_path = layout.data_json(scan.path, kind, number)
 
     @cached_property
@@ -163,35 +163,30 @@ class DataFile:
         return list(getattr(self.info, "labels", {}))
 
     @property
-    def folder(self) -> Path | None:
-        """The unpacked folder of a model or landmarks file (mesh-01/, landmarks-01/), or None."""
-        if self.kind not in layout.FOLDER_KINDS:
-            return None
-        folder = layout.model_folder(self.scan.path, self.kind, self.number)
-        return folder if folder.is_dir() else None
+    def rater(self) -> str | None:
+        """Who made the file's data, where its source has several raters."""
+        return self.info.rater
+
+    @property
+    def session(self) -> int | None:
+        """Which of the rater's sessions the file's data is from, where the source has several."""
+        return self.info.session
 
     def license(self) -> str | None:
         """The file's license: its own where its JSON gives one, else its source's subset's, else its source's. None
         if it is not known."""
         return file_license(self.kind, self.info, self.scan.dataset.info)
 
-    def model_files(self) -> dict[str, list[Path | zipfile.Path]]:
-        """Label -> files of a model file (mesh or NURBS), from its folder if the scan has it, else from the zip.
-
-        Files from a zip are zipfile.Path objects, read with .read_bytes() or .open(); unpack the zips (see
-        archive.unpack) to have plain files instead.
-        """
+    def model_files(self) -> dict[str, list[zipfile.Path]]:
+        """Label -> files of a model file (mesh or NURBS), in its zip: zipfile.Path objects, read with .read_bytes()
+        or .open()."""
         suffixes = layout.MODEL_KINDS.get(self.kind)
         if suffixes is None:
             raise ValueError(f"A {self.kind} file has no model files.")
-        folder = self.folder
-        if folder is not None:
-            entries = [entry for entry in folder.iterdir() if entry.is_file()]
-        elif self.path.is_file():
-            entries = [entry for entry in zipfile.Path(self.path).iterdir() if entry.is_file()]
-        else:
+        if not self.path.is_file():
             return {}
-        files: dict[str, list[Path | zipfile.Path]] = {}
+        entries = [entry for entry in zipfile.Path(self.path).iterdir() if entry.is_file()]
+        files: dict[str, list[zipfile.Path]] = {}
         for entry in sorted(entries, key=lambda entry: entry.name):
             stem, suffix = Path(entry.name).stem, Path(entry.name).suffix.lower()
             if suffix in suffixes:
@@ -199,11 +194,10 @@ class DataFile:
         return files
 
     def landmarks(self) -> list[dict]:
-        """The entries of a landmarks file (see landmarks.py), from its folder if the scan has it, else from the zip."""
+        """The entries of the geometry.json of a landmarks zip (see landmarks.py)."""
         if self.kind != "landmarks":
             raise ValueError(f"A {self.kind} file holds no landmarks.")
-        source = self.folder or self.path
-        return read_landmarks(source)["landmarks"] if source.exists() else []
+        return read_landmarks(self.path)["landmarks"] if self.path.is_file() else []
 
     def __repr__(self) -> str:
         return f"DataFile('{self.path}')"
@@ -234,7 +228,7 @@ class Scan:
 
     @property
     def image_path(self) -> Path | None:
-        path = self.path / layout.IMAGE_FILE
+        path = layout.data_file(self.path, "image")
         return path if path.is_file() else None
 
     @property
@@ -246,12 +240,8 @@ class Scan:
         """The scan's data files of a kind ('image', 'segmentation', 'mesh', 'nurbs', 'landmarks'), or of every kind, in order:
         those that have a JSON file."""
         kinds = layout.DATA_KINDS if kind is None else [layout._check_kind(kind)]
-        found = []
-        for entry in self.path.iterdir():
-            parsed = layout.parse_scan_entry(entry.name)
-            if parsed is not None and parsed[2] == "json" and parsed[0] in kinds:
-                found.append((layout.DATA_KINDS.index(parsed[0]), parsed[1] or 0, parsed[0]))
-        return [DataFile(self, kind, number or None) for _, number, kind in sorted(found)]
+        return [DataFile(self, k, number) for k, number, role, _ in layout.scan_entries(self.path)
+                if role == "json" and k in kinds]
 
     def labels(self, kind: str) -> list[str]:
         """The labels that have data of a kind ('segmentation', 'mesh', 'nurbs', 'landmarks') in any file, in label map

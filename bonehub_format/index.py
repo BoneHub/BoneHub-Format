@@ -3,7 +3,8 @@
     index/datasets.parquet   one row per dataset
     index/sources.parquet    one row per dataset and source (a registry dataset it is made from)
     index/scans.parquet      one row per scan, with the fields of its subject
-    index/files.parquet      one row per data file (image, segmentation, mesh or NURBS zip): its path, size and license
+    index/files.parquet      one row per data file (image, segmentation, mesh, NURBS or landmarks zip): its path,
+                             size, license, and rater and session where its source has several
     index/labels.parquet     one row per data file and label
 
 The index is generated: build_index() rewrites it from the metadata files, the headers of the images and
@@ -179,6 +180,8 @@ def _scan_rows(root: Path, scan, rows: dict[str, list[dict]], files: list) -> No
                 "source": data.source,
                 "source_scan_id": data.info.source_scan_id,
                 "subset": data.info.subset,
+                "rater": data.info.rater,
+                "session": data.info.session,
                 "license": license,
                 "published": is_publishable(license),
                 "size": data.path.stat().st_size if data.path.is_file() else None,
@@ -194,6 +197,8 @@ def _scan_rows(root: Path, scan, rows: dict[str, list[dict]], files: list) -> No
                     "number": data.number,
                     "source": data.source,
                     "subset": data.info.subset,
+                    "rater": data.info.rater,
+                    "session": data.info.session,
                     "label": label,
                     "origin": origin,
                     "license": license,
@@ -264,12 +269,14 @@ def _schemas(pa) -> dict:
             [("scan", text)]
             + ids
             + [("kind", text), ("number", pa.int32()), ("path", text), ("source", pa.int32()), ("source_scan_id", text)]
-            + [("subset", text), ("license", text), ("published", pa.bool_()), ("size", pa.int64()), ("labels", labels)]
+            + [("subset", text), ("rater", text), ("session", pa.int32())]
+            + [("license", text), ("published", pa.bool_()), ("size", pa.int64()), ("labels", labels)]
         ),
         "labels": pa.schema(
             [("scan", text)]
             + ids
-            + [("kind", text), ("number", pa.int32()), ("source", pa.int32()), ("subset", text), ("label", text)]
+            + [("kind", text), ("number", pa.int32()), ("source", pa.int32()), ("subset", text)]
+            + [("rater", text), ("session", pa.int32()), ("label", text)]
             + [("origin", text), ("license", text), ("published", pa.bool_()), ("truncated", pa.bool_())]
         ),
     }

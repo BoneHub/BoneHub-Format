@@ -2,7 +2,7 @@
 
     problems = validate(root)                         # the data itself
     problems = validate(root, registry=REGISTRY_URL)  # and that every source is a dataset of the registry
-    problems = validate(root, publishing=True)        # and that it is ready to upload: licenses, zips and index
+    problems = validate(root, publishing=True)        # and that it is ready to upload: licenses and index
 
 Each problem is a line of text naming the file or folder concerned; an empty list means none was found.
 """
@@ -18,10 +18,10 @@ from pydantic import ValidationError
 
 from . import layout
 from ._version import SCHEMA_VERSION, is_compatible_schema_version
-from .archive import model_folder_files, zip_is_current
+from .archive import check_names
 from .labelmap import is_landmark
 from .licenses import LICENSE_KINDS
-from .landmarks import AREAS_FILE, LANDMARKS_JSON
+from .landmarks import AREAS_FILE, GEOMETRY_JSON
 from .landmarks import labels as landmark_labels
 from .landmarks import problems as landmark_problems
 from .metadata import DatasetInfo, FileInfo, LabeledFileInfo, ScanInfo, SubjectInfo, file_license
@@ -42,46 +42,30 @@ def _load(model, path: Path, problems: list[str]):
         return None
 
 
-def _model_labels(
-    scan_folder: Path, kind: str, number: int, problems: list[str], publishing: bool, zips_checked: bool = False
-) -> set[str] | None:
-    """The labels a model or landmarks file of a scan holds; None if they cannot be read. The zip is compared with its
-    folder unless zips_checked (pack has just done so). A landmarks file's landmarks.json is checked too."""
-    folder = layout.model_folder(scan_folder, kind, number)
-    zip_path = layout.model_zip(scan_folder, kind, number)
+def _zip_labels(zip_path: Path, kind: str, problems: list[str]) -> set[str] | None:
+    """The labels a model or landmarks zip holds; None if they cannot be read. A landmarks zip's geometry.json is
+    checked too."""
     try:
-        if folder.is_dir():
-            files = model_folder_files(folder, kind)
+        with zipfile.ZipFile(zip_path) as archive:
+            names = check_names(kind, archive.namelist(), zip_path)
             if kind == "landmarks":
-                labels = _landmarks_labels(folder, {f.name: f.read_bytes for f in files}, problems) if files else set()
-            else:
-                labels = {f.stem for f in files}
-            if labels and zip_path.is_file() and not zips_checked and not zip_is_current(folder, zip_path, kind):
-                problems.append(f"{zip_path}: does not match {folder.name}/; run pack.")
-            elif labels and publishing and not zip_path.is_file():
-                problems.append(f"{folder}: has no {zip_path.name}, which is what gets published; run pack.")
-            return labels
-        if zip_path.is_file():
-            with zipfile.ZipFile(zip_path) as archive:
-                if kind == "landmarks":
-                    return _landmarks_labels(zip_path, {n: (lambda n=n: archive.read(n)) for n in archive.namelist()}, problems)
-                return {Path(name).stem for name in archive.namelist()}
-    except (ValueError, OSError) as e:
-        problems.append(f"{folder}: {e}")
+                return _landmarks_labels(zip_path, {n: (lambda n=n: archive.read(n)) for n in names}, problems)
+            return {Path(name).stem for name in names}
+    except (ValueError, OSError, zipfile.BadZipFile) as e:
+        problems.append(f"{zip_path}: {e}")
         return None
-    return set()
 
 
 def _landmarks_labels(where: Path, files: dict, problems: list[str]) -> set[str] | None:
-    """The landmarks of a landmarks folder or zip (file name -> a function that reads it), after checking its
-    landmarks.json against the format and the files next to it."""
-    if LANDMARKS_JSON not in files:
-        problems.append(f"{where}: has no {LANDMARKS_JSON}.")
+    """The landmarks of a landmarks zip (file name -> a function that reads it), after checking its geometry.json
+    against the format and the files next to it."""
+    if GEOMETRY_JSON not in files:
+        problems.append(f"{where}: has no {GEOMETRY_JSON}.")
         return None
     try:
-        document = json.loads(files[LANDMARKS_JSON]().decode("utf-8"))
+        document = json.loads(files[GEOMETRY_JSON]().decode("utf-8"))
     except ValueError as e:
-        problems.append(f"{where}/{LANDMARKS_JSON}: {e}")
+        problems.append(f"{where}/{GEOMETRY_JSON}: {e}")
         return None
     found = landmark_problems(document, set(files))
     problems += [f"{where}: {problem}" for problem in found]
@@ -93,10 +77,9 @@ def _landmarks_labels(where: Path, files: dict, problems: list[str]) -> set[str]
 
 
 class _Checker:
-    def __init__(self, registry: Mapping[int, str] | None, publishing: bool, zips_checked: bool = False):
+    def __init__(self, registry: Mapping[int, str] | None, publishing: bool):
         self.registry = registry
         self.publishing = publishing
-        self.zips_checked = zips_checked
         self.problems: list[str] = []
         self.missing_licenses: Counter = Counter()  # (dataset folder, source, kind) -> files without a known license
         self.data_kinds: set[tuple[int, str | None, str]] = set()  # (source, subset, kind) of the files found
@@ -132,7 +115,7 @@ class _Checker:
             problems.append(f"{dataset_folder}: has no subjects.")
 
         def check(subject_folder: Path) -> "_Checker":
-            checker = _Checker(self.registry, self.publishing, self.zips_checked)
+            checker = _Checker(self.registry, self.publishing)
             checker.check_subject(subject_folder, dataset)
             return checker
 
@@ -186,12 +169,20 @@ class _Checker:
         for entry in scan_folder.iterdir():
             if entry.name == layout.SCAN_JSON:
                 continue
-            parsed = layout.parse_scan_entry(entry.name)
-            if parsed is None or (parsed[2] == "folder") != entry.is_dir():
-                problems.append(f"{entry}: not part of a scan folder.")
+            if entry.name not in layout.DATA_KINDS or not entry.is_dir():
+                problems.append(f"{entry}: not part of a scan folder, which holds {layout.SCAN_JSON} and the folders "
+                                f"{', '.join(k + '/' for k in layout.DATA_KINDS)}.")
                 continue
-            kind, number, role = parsed
-            roles.setdefault((kind, number), set()).add(role)
+            kind, inside = entry.name, sorted(entry.iterdir())
+            if not inside:
+                problems.append(f"{entry}: is empty; a scan has a folder of a kind only for data of it.")
+            for item in inside:
+                parsed = layout.parse_kind_folder_entry(kind, item.name)
+                if parsed is None or not item.is_file():
+                    problems.append(f"{item}: not a {kind} file of a scan.")
+                    continue
+                number, role = parsed
+                roles.setdefault((kind, number), set()).add(role)
         if not roles:
             problems.append(f"{scan_folder}: holds no data.")
 
@@ -204,9 +195,9 @@ class _Checker:
             json_path = layout.data_json(scan_folder, kind, number)
             data_path = layout.data_file(scan_folder, kind, number)
             if "json" not in found:
-                problems.append(f"{scan_folder}: has {data_path.name} without {json_path.name}.")
+                problems.append(f"{data_path}: has no {json_path.name}.")
                 continue
-            if not found & {"data", "folder"}:
+            if "data" not in found:
                 problems.append(f"{json_path}: describes {data_path.name}, which is missing.")
                 continue
             file_info = _load(FileInfo if kind == "image" else LabeledFileInfo, json_path, problems)
@@ -224,8 +215,8 @@ class _Checker:
                 problems.append(f"{json_path}: {misplaced} {what}.")
             if kind == "segmentation":
                 self._check_segmentation(data_path, set(file_info.labels))
-            elif kind in layout.FOLDER_KINDS:
-                labels = _model_labels(scan_folder, kind, number, problems, self.publishing, self.zips_checked)
+            elif kind in layout.ZIP_KINDS:
+                labels = _zip_labels(data_path, kind, problems)
                 if labels is not None and labels != set(file_info.labels):
                     problems.append(f"{json_path}: lists {sorted(file_info.labels)}, but the files are of {sorted(labels)}.")
             self.data_kinds.add((file_info.source, file_info.subset, kind))
@@ -265,7 +256,7 @@ def _unused_licenses(dataset_folder: Path, dataset: DatasetInfo, data_kinds: set
 
 def _segment_problems(fields: dict[str, str], pairs: dict[str, str]) -> list[str]:
     """What is wrong with the segments of a segmentation header: names that are no labels, layers the file lacks, a
-    number used twice in a layer, a label with two segments that no instance or rater tells apart."""
+    number used twice in a layer, a label with two segments that no instance tells apart."""
     problems = []
     sizes = fields.get("sizes", "").split()
     layers = int(sizes[0]) if len(sizes) == 4 else 1
@@ -284,15 +275,15 @@ def _segment_problems(fields: dict[str, str], pairs: dict[str, str]) -> list[str
         if (layer, number) in places:
             problems.append(f"segment number {number} is used twice in layer {layer}")
         places.add((layer, number))
-        key = (name, tags.get("BoneHubInstance"), tags.get("BoneHubRater"))
+        key = (name, tags.get("BoneHubInstance"))
         if key in keys:
-            problems.append(f"label {name} has two segments that no instance or rater tells apart")
+            problems.append(f"label {name} has two segments that no instance tells apart")
         keys.add(key)
         if key[1] is None:
-            untagged.add((name, key[2]))
+            untagged.add(name)
         i += 1
-    for name, rater in untagged:
-        if sum(1 for k in keys if (k[0], k[2]) == (name, rater)) > 1:
+    for name in untagged:
+        if sum(1 for k in keys if k[0] == name) > 1:
             problems.append(f"label {name} has segments with and without an instance number")
     return problems
 
@@ -306,9 +297,8 @@ def _check_index(root: Path, problems: list[str]) -> None:
     built = min((index / name).stat().st_mtime for name in _INDEX_FILES)
     sources = []
     for dataset_folder in root.glob("ds-*"):
-        sources += dataset_folder.glob("*.json")
-        sources += dataset_folder.glob("*/*.json")
-        sources += dataset_folder.glob("*/*/*.json")
+        for depth in ("", "*/", "*/*/", "*/*/*/"):  # dataset.json, subject.json, scan.json, the files' JSON files
+            sources += dataset_folder.glob(f"{depth}*.json")
     if any(path.stat().st_mtime > built for path in sources):
         problems.append(f"{index}: older than some metadata files; run build_index.")
 
@@ -317,17 +307,14 @@ def validate(
     root: Path,
     publishing: bool = False,
     registry: Mapping[int, str] | str | Path | None = None,
-    zips_checked: bool = False,
 ) -> list[str]:
     """The problems found in a database (see the module docstring).
 
     registry: the BoneHub registry (see registry.py), as loaded by load_registry or as its URL or path. When given,
     every source of every dataset must be a BoneHub ID of it.
-    zips_checked: the model zips were just brought up to date by pack, which compared each with its folder; they
-        are not compared again (prepare uses it). A zip that is missing is still a problem.
     """
     root = Path(root)
-    checker = _Checker(None if registry is None else as_registry(registry), publishing, zips_checked)
+    checker = _Checker(None if registry is None else as_registry(registry), publishing)
     problems = checker.problems
     for entry in sorted(root.glob("ds-*")):
         if entry.is_dir() and layout.parse_dataset_dir(entry.name) is None:

@@ -22,7 +22,7 @@ pip install "bonehub-format[converter] @ git+https://github.com/BoneHub/BoneHub-
 pip install -e ".[converter]"                                                                 # from a local clone
 ```
 
-The base install needs only pydantic: it reads, validates and packs databases. The `io` extra adds reading and writing
+The base install needs only pydantic: it reads and validates databases. The `io` extra adds reading and writing
 segmentation masks (numpy, SimpleITK); the `converter` extra adds everything needed to convert sources and to build
 the index, HuggingFace files and webpage.
 
@@ -46,18 +46,33 @@ and its own index and webpage. A **dataset** is a folder of the database, number
         ├── subject.json
         └── scan-01/                                    a scan: one image of the subject
             ├── scan.json
-            ├── image.nii.gz         + image.json       the image, and where it came from
-            ├── segmentation-01.nrrd  + segmentation-01.json
-            ├── segmentation-02.nrrd  + segmentation-02.json   another source's segmentation of the same image
-            ├── mesh-01/   <LABEL>.stl                   per-label files, kept locally
-            ├── mesh-01.zip           + mesh-01.json      the zip of that folder, which is published
-            └── nurbs-01/  <LABEL>.iges, <LABEL>.step -> nurbs-01.zip + nurbs-01.json
+            ├── image/
+            │   └── image.nii.gz          + image.json            the image, and where it came from
+            ├── segmentation/
+            │   ├── segmentation-01.nrrd  + segmentation-01.json
+            │   └── segmentation-02.nrrd  + segmentation-02.json  another source's segmentation of the same image
+            ├── mesh/
+            │   └── mesh-01.zip           + mesh-01.json          <LABEL>.stl
+            ├── nurbs/
+            │   └── nurbs-01.zip          + nurbs-01.json         <LABEL>.iges, <LABEL>.step
+            └── landmarks/
+                ├── landmarks-01.zip      + landmarks-01.json     geometry.json, areas.nrrd, <LANDMARK>.stl
+                └── landmarks-02.zip      + landmarks-02.json     another rater's, or another session's, landmarks
 ```
 
 A folder's name is its ID. A scan is identified by its path, e.g. `ds-0001/sub-000001/scan-01`. A subject holds at
-most 99 scans. Every data file has a JSON file of the same name that says which source it came from, its ID there,
-its license where it differs from its source's, and (for segmentations, meshes and NURBS) its labels. The files of
-one kind are numbered within the scan, whatever their source; no file name names a source.
+most 99 scans. A scan keeps its data in a folder per kind (`image/`, `segmentation/`, `mesh/`, `nurbs/`,
+`landmarks/`), which exists only where the scan has data of that kind. Every data file has a JSON file of the same
+name that says which source it came from, its ID there, its license where it differs from its source's, its rater and
+session where the source has several, and (except the image) its labels. The files of one kind are numbered within the
+scan, whatever their source; no file name names a source, a rater or a session.
+
+### Raters and sessions
+
+Where a source's data was made by several raters, or several times by one rater (sessions, or tries), each rater's
+each session is a file of its own: VSD Bone Reconstruction gives a scan `landmarks-01.zip` to `landmarks-20.zip`, 5
+raters in 4 sessions each, numbered rater by rater. The file's JSON gives `rater` (in the source's words) and `session`
+(counted from 1), and so do the `rater` and `session` columns of the index.
 
 ### One person, one subject
 
@@ -100,7 +115,7 @@ is here, not in subject.json.
 
 **image.json**, **segmentation-NN.json**, **mesh-NN.json**, **nurbs-NN.json**, **landmarks-NN.json**: `source` (its
 BoneHub ID), `source_scan_id`, `source_files` (the source files it was made from), and where they apply `subset`,
-`source_split`, `license`, `remarks`, and `labels` (label -> origin):
+`source_split`, `rater`, `session`, `license`, `remarks`, and `labels` (label -> origin):
 
 ```json
 {
@@ -145,9 +160,14 @@ BoneHub ID), `source_scan_id`, `source_files` (the source files it was made from
   another spacing (rounded, or computed otherwise from a DICOM series with uneven slice gaps): it holds the image's
   voxels, slice for slice, and the conversion log says so. A mask on any other grid fails the subject.
 - **Meshes** (`.stl`) and **NURBS surfaces** (`.iges`, `.step`) are in the physical space of the image, in LPS and
-  millimetres, one file per label and file type. A scan keeps them in `mesh-NN/` and `nurbs-NN/`; the zips of these
-  folders are what gets published. A scan without an image (e.g. of a source that publishes only meshes) has meshes in
-  the coordinates its source gives.
+  millimetres, one file per label and file type, in a zip (`mesh/mesh-NN.zip`, `nurbs/nurbs-NN.zip`). The zips are
+  the only copy: a scan keeps no unpacked folders. A scan without an image (e.g. of a source that publishes only
+  meshes) has meshes in the coordinates its source gives.
+- **Landmarks** are a zip per set (`landmarks/landmarks-NN.zip`): `geometry.json` holds every landmark, its name, type
+  (point, points, line, cylinder, circle, sphere, frame or area) and numbers, in LPS millimetres in the frame of the
+  image; areas are masks in `areas.nrrd` (a segmentation file on the image grid) or surface patches
+  `<LANDMARK>[-k].stl`. `landmarks-NN.json` next to the zip describes it like any other file (see
+  `bonehub_format/landmarks.py`).
 
 ### Rules
 
@@ -196,10 +216,10 @@ from bonehub_format import Database
 database = Database("path/to/database")
 for scan in database.scans():
     print(scan.key, scan.info.modality, scan.subject.info.gender, scan.image_path, scan.sources)
-    for segmentation in scan.files("segmentation"):  # segmentation-01.nrrd, segmentation-02.nrrd, ...
+    for segmentation in scan.files("segmentation"):  # segmentation/segmentation-01.nrrd, ...
         print(segmentation.path, segmentation.source, segmentation.labels, segmentation.license())
     for mesh in scan.files("mesh"):
-        for label, files in mesh.model_files().items():  # from mesh-NN/, or its zip
+        for label, files in mesh.model_files().items():  # read from mesh/mesh-NN.zip
             stl_bytes = files[0].read_bytes()
 ```
 
@@ -300,6 +320,10 @@ scan.contributions.append(
 )
 ```
 
+A source with several raters or sessions gives one `Contribution` per rater and session, with `rater` and `session`
+set (also allowed on the `ScanSource` itself); each becomes a file of its own, numbered in the order given. The
+mesh, NURBS and landmarks handlers write into a temporary folder, which the converter zips into the scan.
+
 A subject's folder is written completely or not at all, and `subject.json` is written last. `overwrite=True`
 converts a dataset again from scratch; `resume=True` keeps the subjects an earlier run finished and converts the rest,
 after checking that the source still lists the same subjects. A source that lists no subjects writes nothing. Logs go
@@ -314,7 +338,7 @@ python -m bonehub_format prepare DATABASE --repo-id BoneHub/<database> --title "
 python -m bonehub_format upload DATABASE --repo-id BoneHub/<database>
 ```
 
-`prepare` brings the zips up to date, rebuilds the index, validates the database, and writes:
+`prepare` rebuilds the index, validates the database, and writes:
 
 - `README.md`, the dataset card, which the HuggingFace dataset viewer shows with the index tables; it explains how
   to download the data (all of it, a dataset, or chosen scans) and how to read it;
@@ -327,11 +351,10 @@ python -m bonehub_format upload DATABASE --repo-id BoneHub/<database>
   `bonehub_format.webpage.build_webpage`).
 
 `upload` sends the database to HuggingFace without `upload.md`, the logs, the webpage (it goes to GitHub Pages), the
-per-label model folders (their zips are uploaded) and every file whose license is restricted or not known. Use it rather than `hf upload`, which does not read
+and every file whose license is restricted or not known. Use it rather than `hf upload`, which does not read
 `.gitignore`. Once the repository is public, add it to the [Harmonized Databases](https://huggingface.co/collections/BoneHub/harmonized-databases) collection.
 
-Other commands: `validate DATABASE [--publishing]`, `pack DATABASE`, `unpack DATABASE` (extract the zips of a
-downloaded copy into folders), `index DATABASE`. `validate`, `prepare` and `upload` read the registry from GitHub;
+Other commands: `validate DATABASE [--publishing]`, `index DATABASE`. `validate`, `prepare` and `upload` read the registry from GitHub;
 pass `--registry path/to/registry.json` to use a local copy, or `validate --registry none` to skip the ID check.
 
 ## Segmentation files
@@ -342,7 +365,8 @@ header gives each segment its label name (`Segment<i>_Name`, and the tag `BoneHu
 box. Labels that overlap — a kidney and its cyst, two models' masks of one region — are kept whole in separate
 layers: the file is then 4D, its first axis the layers (`kinds: list domain domain domain`), as Slicer writes
 overlapping segments. Several segments may share a label, told apart by their instance (`BoneHubInstance`: lesion 2,
-the second fragment of a broken bone) or rater (`BoneHubRater`).
+the second fragment of a broken bone). Several raters' segmentations are several files (see
+[Raters and sessions](#raters-and-sessions)).
 
 One rule lays out every file: the segments, in label map order, each go into the first layer where they overlap
 nothing, and are numbered 1, 2, ... within it. The same masks give the same file, whether a converter wrote it or
@@ -352,9 +376,9 @@ nothing, and are numbered 1, 2, ... within it. The same masks give the same file
 import SimpleITK as sitk
 from bonehub_format import read_label_mask, read_segmentation  # needs the [io] extra
 
-femur = read_label_mask("segmentation-01.nrrd", "FEMUR_LEFT")  # 0/1 uint8 image: the union of the label's segments
-layers, segments = read_segmentation("segmentation-01.nrrd")   # one image of segment numbers per layer, and
-for s in segments:                                             # each segment's label, layer, number, instance, rater
+femur = read_label_mask("segmentation/segmentation-01.nrrd", "FEMUR_LEFT")  # 0/1 uint8 image: the union of the label's segments
+layers, segments = read_segmentation("segmentation/segmentation-01.nrrd") # one image of segment numbers per layer, and
+for s in segments:                                             # each segment's label, layer, number and instance
     print(s.id, s.layer, s.number)                             # FEMUR_LEFT 0 1, KIDNEY_CYST_LEFT 1 1, LIVER_TUMOR#2 0 3
 ```
 

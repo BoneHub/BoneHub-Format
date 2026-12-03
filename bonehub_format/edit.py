@@ -4,12 +4,13 @@ Whether a change is made in place or published as a new dataset is up to whoever
 README). In place, the origin each label has in its file's JSON tells the labels of the source from those added later:
 a bone added by a model is model:<name>@<version>, one drawn or corrected by hand is manual.
 
-A scan holds numbered files of each kind (segmentation-01.nrrd, segmentation-02.nrrd, ...), each from one source. These
+A scan holds numbered files of each kind in the folder of the kind (segmentation/segmentation-01.nrrd,
+segmentation/segmentation-02.nrrd, ...), each from one source. These
 functions change one of them, `number`, or write a new one when no number is given: its JSON file names `source` (the
 dataset's first source by default) and the scan's path (e.g. ds-0001/sub-000001/scan-01) as its source_scan_id.
 
 These functions keep the JSON files in step with the data files; a file left without labels is deleted and the files
-after it are numbered again. They leave dataset.json alone: when a label is now segmented in every scan of a source,
+after it are numbered again (a kind folder left empty is deleted). They leave dataset.json alone: when a label is now segmented in every scan of a source,
 add it to its annotated_labels yourself. Rebuild the index afterwards.
 
     update_segmentation(scan, {"FEMUR_LEFT": mask}, origin="model:TotalSegmentator@2.4.0")  # a new segmentation file
@@ -24,13 +25,12 @@ pip install "bonehub-format[io]".
 from __future__ import annotations
 
 import os
-import shutil
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from . import layout
-from .archive import model_folder_files, pack_scan, unpack_scan
+from .archive import read_zip, write_zip
 from .labelmap import LabelMap
 from .metadata import DatasetInfo, LabeledFileInfo, check_label, check_origin
 from .reader import Scan
@@ -56,19 +56,9 @@ def _scan_folder(scan: Scan | Path) -> Path:
     return folder
 
 
-def _numbers(folder: Path, kind: str) -> list[int]:
-    """The numbers of a scan's files of a kind."""
-    numbers = set()
-    for entry in folder.iterdir():
-        parsed = layout.parse_scan_entry(entry.name)
-        if parsed is not None and parsed[0] == kind:
-            numbers.add(parsed[1])
-    return sorted(numbers)
-
-
 def _file(folder: Path, kind: str, number: int | None, source: int | None) -> tuple[int, LabeledFileInfo]:
     """The number of the file that is changed and its JSON contents: those of an existing file, or of a new one."""
-    numbers = _numbers(folder, kind)
+    numbers = layout.numbers_of(folder, kind)
     if number is not None:
         if number not in numbers:
             raise ValueError(f"'{folder}' has no {kind}-{number:02d}; its {kind} files are {numbers}.")
@@ -104,13 +94,12 @@ def _new_origins(labels: set[str], origin: Origin | None, kind: str) -> dict[str
 
 def _renumber(folder: Path, kind: str) -> None:
     """Close the gaps in the numbers of a scan's files of a kind (after one was deleted)."""
-    for new, old in enumerate(_numbers(folder, kind), start=1):
+    for new, old in enumerate(layout.numbers_of(folder, kind), start=1):
         if new == old:
             continue
-        for entry in folder.iterdir():
-            parsed = layout.parse_scan_entry(entry.name)
-            if parsed is not None and parsed[0] == kind and parsed[1] == old:
-                entry.rename(folder / entry.name.replace(f"{kind}-{old:02d}", f"{kind}-{new:02d}", 1))
+        for k, number, _, entry in layout.scan_entries(folder):
+            if k == kind and number == old:
+                entry.rename(entry.with_name(entry.name.replace(f"{kind}-{old:02d}", f"{kind}-{new:02d}", 1)))
 
 
 def _record(scan, folder: Path, kind: str, number: int, info: LabeledFileInfo, present: Iterable[str], added: dict[str, str]):
@@ -131,6 +120,7 @@ def _record(scan, folder: Path, kind: str, number: int, info: LabeledFileInfo, p
     else:
         json_path.unlink(missing_ok=True)
         _renumber(folder, kind)
+        layout.remove_empty_kind_folders(folder)
     if isinstance(scan, Scan):
         scan.__dict__.pop("info", None)  # read again when next used
     return list(info.labels) if origins else []
@@ -139,7 +129,7 @@ def _record(scan, folder: Path, kind: str, number: int, info: LabeledFileInfo, p
 def _grid(folder: Path, mask: sitk.Image | None) -> sitk.Image | None:
     """An empty image with the geometry of the scan's image (or of the mask, for a scan without one)."""
     _, sitk = _io_modules()
-    image_path = folder / layout.IMAGE_FILE
+    image_path = layout.data_file(folder, "image")
     if image_path.is_file():
         reader = sitk.ImageFileReader()
         reader.SetFileName(str(image_path))
@@ -183,7 +173,7 @@ def update_segmentation(
 ) -> list[str]:
     """Add or replace labels in a segmentation of the scan, and take out the labels in `remove`.
 
-    masks: label (or Segment, for an instance or a rater) -> its region, a SimpleITK image on the grid of the scan's
+    masks: label (or Segment, for an instance) -> its region, a SimpleITK image on the grid of the scan's
         image (non-zero voxels are the label's); or the path of a BoneHub segmentation file, whose segments are all
         added. A label added replaces that label, all its segments included.
     origin: where the added labels come from (see check_origin), one for all or one per label.
@@ -221,7 +211,7 @@ def update_segmentation(
 
             return make
 
-        return {Segment(s.label, instance=s.instance, rater=s.rater): region(s) for s in segments}
+        return {Segment(s.label, instance=s.instance): region(s) for s in segments}
 
     def union(found) -> object:
         taken = np.zeros(tuple(reversed(grid.GetSize())), dtype=bool)
@@ -251,7 +241,7 @@ def update_segmentation(
             if grid_of_masks is None:
                 grid_of_masks = image
             _check_same_grid(image, grid_of_masks)
-            new_masks[Segment(segment.label, instance=segment.instance, rater=segment.rater)] = full_region(
+            new_masks[Segment(segment.label, instance=segment.instance)] = full_region(
                 sitk.GetArrayViewFromImage(image))
 
     segmentation_path = layout.data_file(folder, "segmentation", number)
@@ -284,7 +274,8 @@ def update_segmentation(
 
     present = []
     if kept or new_masks:
-        temporary = folder / f".{os.getpid()}.tmp{SEGMENTATION_SUFFIX}"
+        segmentation_path.parent.mkdir(exist_ok=True)
+        temporary = segmentation_path.parent / f".{os.getpid()}.tmp{SEGMENTATION_SUFFIX}"
         try:
             present = write_regions({**kept, **new_masks}, grid, temporary)
             if present:
@@ -305,17 +296,16 @@ def update_model_files(
     number: int | None = None,
     source: int | None = None,
 ) -> list[str]:
-    """Add or replace the files of labels in a mesh or nurbs folder of the scan (e.g. mesh-01/), take out labels, and
-    rewrite the zip.
+    """Add or replace the files of labels in a mesh or NURBS zip of the scan (e.g. mesh/mesh-01.zip), and take out
+    labels.
 
-    files: label -> the file, or files, to copy in for it, each with a suffix of the kind (.stl for mesh; .iges or
+    files: label -> the file, or files, to put in for it, each with a suffix of the kind (.stl for mesh; .iges or
         .step for nurbs). They replace every file the label had.
     origin: where the files come from (see check_origin), one for all or one per label.
     remove: labels whose files are taken out.
-    number: the folder that is changed (mesh-<number>/); a new one by default.
-    source: the BoneHub ID of the source of a new folder; the dataset's first source by default.
-    Returns the labels of the folder afterwards. A scan that has only the zip, as a downloaded copy does, is unpacked
-    first.
+    number: the zip that is changed (mesh-<number>.zip); a new one by default.
+    source: the BoneHub ID of the source of a new zip; the dataset's first source by default.
+    Returns the labels of the zip afterwards. A zip left without files is deleted.
     """
     if kind not in layout.MODEL_KINDS:
         raise ValueError(f"Unknown kind '{kind}'; the kinds are {list(layout.MODEL_KINDS)}.")
@@ -337,22 +327,12 @@ def update_model_files(
         raise ValueError(f"{both} are both added and removed.")
     added = _new_origins(set(sources), origin, kind)
 
-    model_folder = layout.model_folder(folder, kind, number)
-    model_zip = layout.model_zip(folder, kind, number)
-    if not model_folder.is_dir() and model_zip.is_file():
-        unpack_scan(folder)
-    model_folder.mkdir(exist_ok=True)
-    for entry in model_folder_files(model_folder, kind):
-        if entry.stem in remove or entry.stem in sources:
-            entry.unlink()
+    zip_path = layout.data_file(folder, kind, number)
+    contents: dict[str, Path | bytes] = dict(read_zip(zip_path, kind)) if zip_path.is_file() else {}
+    contents = {name: data for name, data in contents.items() if Path(name).stem not in remove | set(sources)}
     for label, paths in sources.items():
         for path in paths:
-            shutil.copyfile(path, model_folder / f"{label}{path.suffix.lower()}")
-
-    present = sorted({entry.stem for entry in model_folder_files(model_folder, kind)})
-    if present:
-        pack_scan(folder)
-    else:
-        shutil.rmtree(model_folder)
-        model_zip.unlink(missing_ok=True)
+            contents[f"{label}{path.suffix.lower()}"] = path
+    write_zip(zip_path, kind, contents)  # no files: no zip
+    present = sorted({Path(name).stem for name in contents})
     return _record(scan, folder, kind, number, info, present, added)

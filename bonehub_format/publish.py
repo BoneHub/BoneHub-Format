@@ -3,9 +3,8 @@
     README.md        the dataset card: what the data is, how it is laid out and how to download parts of it
     LICENSE.md       the licenses of each source per kind of data, and of the subsets and files that have their own
     .gitattributes   which files Hugging Face stores as large files
-    .gitignore       what stays out of the upload: upload.md, logs, the webpage (published on GitHub Pages), the
-                     per-label model folders (their zips are uploaded) and every file whose license is restricted or
-                     not known
+    .gitignore       what stays out of the upload: upload.md, logs, the webpage (published on GitHub Pages) and every
+                     file whose license is restricted or not known
     upload.md        how to upload the database; it is not uploaded itself
 
 Whether a file is published is decided per file, from its license (see reader.DataFile.license): a scan can publish
@@ -81,10 +80,11 @@ def _index_rows(root: Path, name: str, columns: list[str]) -> list[dict]:
 
 def _withheld(root: Path) -> list[str]:
     """The data files that are not published (restricted or unknown license), as paths relative to the root; a file
-    name withheld in every scan of a dataset is given as one pattern, e.g. ds-0003/*/*/image.nii.gz."""
-    by_name: dict[tuple[str, str], list[tuple[str, bool]]] = {}  # (dataset folder, file name) -> (scan key, published)
+    withheld in every scan of a dataset is given as one pattern, e.g. ds-0003/*/*/image/image.nii.gz."""
+    # (dataset folder, path in the scan) -> (scan key, published)
+    by_name: dict[tuple[str, str], list[tuple[str, bool]]] = {}
     for row in _index_rows(root, "files", ["scan", "path", "published"]):
-        dataset_folder, name = row["path"].split("/", 1)[0], row["path"].rsplit("/", 1)[1]
+        dataset_folder, name = row["path"].split("/", 1)[0], row["path"].removeprefix(row["scan"] + "/")
         by_name.setdefault((dataset_folder, name), []).append((row["scan"], row["published"]))
     withheld = []
     for (dataset_folder, name), entries in sorted(by_name.items()):
@@ -109,7 +109,6 @@ def excluded_from_upload(root: Path) -> list[tuple[str, str]]:
         (".bonehub_qc/", ".bonehub_qc/*"),
         ("__pycache__/", "*__pycache__/*"),
         ("*.tmp", "*.tmp"),
-        *((f"**/{kind}-*/", f"*/{kind}-*/*") for kind in layout.FOLDER_KINDS),
     ]
     excluded += [(f"/{path}", path) for path in _withheld(root)]
     return excluded
@@ -122,9 +121,7 @@ def _gitignore(root: Path) -> str:
         "# to Hugging Face explicitly, because its upload does not read this file.",
     ]
     for pattern, _ in excluded_from_upload(root):
-        if pattern == "**/mesh-*/":
-            lines.append("# Model and landmarks folders: their zips (mesh-NN.zip, nurbs-NN.zip, landmarks-NN.zip) are uploaded instead")
-        elif pattern.startswith("/ds-") and not any(line.startswith("# Not published") for line in lines):
+        if pattern.startswith("/ds-") and not any(line.startswith("# Not published") for line in lines):
             lines.append(f"# Not published: files under a restricted license ('{RESTRICTED}') or with no known license")
         lines.append(pattern)
     return "\n".join(lines) + "\n"
@@ -207,7 +204,7 @@ def _sources_text(info) -> str:
 def _card(summary: _Summary, repo_id: str, title: str, description: str | None, homepage: str | None) -> str:
     tags = ["medical", "bone", "3d", "bonehub-format"]
     tags += sorted({_MODALITY_TAGS.get(m, m.lower()) for m in summary.modalities if m != "unknown"})
-    tags += [kind for kind in layout.FOLDER_KINDS if summary.kind_counts[kind]]
+    tags += [kind for kind in layout.ZIP_KINDS if summary.kind_counts[kind]]
     yaml = [
         "---",
         f"pretty_name: {_yaml(title)}",
@@ -281,16 +278,21 @@ def _card(summary: _Summary, repo_id: str, title: str, description: str | None, 
         "    ├── subject.json             gender, the subject's ID in each source",
         "    └── scan-01/                 a scan of the subject",
         "        ├── scan.json            modality, age, weight, height, ...",
-        "        ├── image.nii.gz         + image.json           the source of the image, its ID there",
-        "        ├── segmentation-01.nrrd  + segmentation-01.json  its source, labels and their origin",
-        "        ├── segmentation-02.nrrd  + segmentation-02.json  another source's segmentation of the same image",
-        "        ├── mesh-01.zip           + mesh-01.json          <LABEL>.stl",
-        "        ├── nurbs-01.zip          + nurbs-01.json         <LABEL>.iges / <LABEL>.step",
-        "        └── landmarks-01.zip      + landmarks-01.json     landmarks.json (points, axes, spheres ...), areas",
+        "        ├── image/",
+        "        │   └── image.nii.gz          + image.json           the source of the image, its ID there",
+        "        ├── segmentation/",
+        "        │   ├── segmentation-01.nrrd  + segmentation-01.json  its source, labels and their origin",
+        "        │   └── segmentation-02.nrrd  + segmentation-02.json  another source's segmentation of the same image",
+        "        ├── mesh/",
+        "        │   └── mesh-01.zip           + mesh-01.json          <LABEL>.stl",
+        "        ├── nurbs/",
+        "        │   └── nurbs-01.zip          + nurbs-01.json         <LABEL>.iges / <LABEL>.step",
+        "        └── landmarks/",
+        "            └── landmarks-01.zip      + landmarks-01.json     geometry.json (points, axes, spheres ...), areas",
         "index/                           Parquet tables of the datasets, sources, scans, files and labels",
         "```",
         "",
-        "A folder's name is its ID. The index (also shown in the dataset viewer above) holds every field of the "
+        "A folder's name is its ID; a scan has a folder of a kind only where it has data of it. The index (also shown in the dataset viewer above) holds every field of the "
         "metadata files, plus image size and voxel spacing, the structures that touch the image border, and the "
         "path, size and license of every file.",
         "",
@@ -306,8 +308,8 @@ def _card(summary: _Summary, repo_id: str, title: str, description: str | None, 
         "",
         "```",
         f'hf download {repo_id} --repo-type dataset --local-dir data --include "ds-0001/*.json" '
-        '--include "ds-0001/*/*.json" --include "ds-0001/*/*/*.json" --include "ds-0001/*/*/image.nii.gz" '
-        '--include "ds-0001/*/*/segmentation-*.nrrd"',
+        '--include "ds-0001/*/*.json" --include "ds-0001/*/*/*.json" --include "ds-0001/*/*/image/*" '
+        '--include "ds-0001/*/*/segmentation/*"',
         "```",
         "",
         "Or choose scans in the index and download only their files:",
@@ -356,7 +358,11 @@ def _card(summary: _Summary, repo_id: str, title: str, description: str | None, 
         f"[BoneHub registry]({REGISTRY_PAGE_URL}), its sources, listed in its `dataset.json` by their BoneHub ID. "
         "Every data file has a JSON file of the same name that names its source and the scan's ID there.",
         "- **Several versions**: where two sources segmented the same structure of a scan, both are kept, as "
-        "`segmentation-01.nrrd` and `segmentation-02.nrrd`; the files of a kind are numbered within the scan.",
+        "`segmentation/segmentation-01.nrrd` and `segmentation/segmentation-02.nrrd`; the files of a kind are numbered "
+        "within the scan.",
+        "- **Raters and sessions**: where a source's data was made by several raters, or several times, each rater's "
+        "each session is a file of its own (e.g. `landmarks-01.zip` to `landmarks-20.zip`); its JSON file, and the "
+        "`rater` and `session` columns of the index, say which.",
         "- **Origin**: every label says how its source came by it: `source` (with the source dataset), "
         "`manual`, `model:<name>@<version>` or `derived:<tool>@<version>` (made from another file of the scan, "
         "e.g. a mesh from the segmentation).",
@@ -382,7 +388,7 @@ def _license_file(summary: _Summary) -> str:
         "# Licenses",
         "",
         "Each file is under the license of its source (a dataset of the BoneHub registry, named in the file's JSON), "
-        "for its kind of data: `image.nii.gz` under the source's image license, `segmentation-NN.nrrd` under its "
+        "for its kind of data: `image/image.nii.gz` under the source's image license, `segmentation-NN.nrrd` under its "
         "segmentation license, `mesh-NN.zip` and `nurbs-NN.zip` under its mesh or NURBS license, `landmarks-NN.zip` under "
         "its landmarks license. Collections of a source "
         "with terms of their own, and files with a license of their own, are listed below the table; "
@@ -454,7 +460,7 @@ This file is listed in `.gitignore`, so it is not uploaded.
 python -m bonehub_format prepare "{root}" --repo-id {repo_id} --title "{title}"
 ```
 
-This brings the zips of the model and landmarks folders (`mesh-NN/`, `nurbs-NN/`, `landmarks-NN/`) up to date, rebuilds the index, checks the database, and writes
+This rebuilds the index, checks the database, and writes
 the card, `LICENSE.md`, `.gitattributes`, `.gitignore`, this file and `github-webpage/`. Fix any problem it reports
 before uploading.
 
@@ -482,8 +488,7 @@ python -m bonehub_format upload "{root}" --repo-id {repo_id} --commit-message "U
 ```
 
 This leaves out what `.gitignore` lists: this file, the logs, the webpage (`github-webpage/`, which goes to GitHub
-Pages, see step 6), the per-label model folders (their zips are uploaded) and every file whose license is restricted
-or not known. Do not upload with `hf upload` alone: it does not read `.gitignore`,
+Pages, see step 6) and every file whose license is restricted or not known. Do not upload with `hf upload` alone: it does not read `.gitignore`,
 so it would upload all of it, restricted data included. Running the command again resumes an interrupted upload and
 skips files that are already there.
 

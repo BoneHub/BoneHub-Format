@@ -7,11 +7,14 @@ SourceInfo), and sets the handlers of `custom_data_handlers`:
     export_image(scan, output_path)                     optional; by default the image is read from
                                                         scan.image_path, a file or a DICOM folder (see export.py)
     export_segmentation(scan, output_path)              writes the segmentation (see export.py)
-    export_mesh(scan, output_folder)                    writes <LABEL>.stl files into the scan's mesh folder
-    export_nurbs(scan, output_folder)                   writes <LABEL>.iges and/or <LABEL>.step files into its
-                                                        nurbs folder
-    export_landmarks(scan, output_folder)               writes the scan's landmarks folder: its area files, then
-                                                        landmarks.json (landmarks.write_landmarks)
+    export_mesh(scan, output_folder)                    writes <LABEL>.stl files into a folder, which is zipped
+    export_nurbs(scan, output_folder)                   writes <LABEL>.iges and/or <LABEL>.step files into a folder,
+                                                        which is zipped
+    export_landmarks(scan, output_folder)               writes one set of landmarks into a folder, which is zipped:
+                                                        its area files, then geometry.json (landmarks.write_landmarks)
+
+The folders the mesh, NURBS and landmarks handlers write into are temporary, outside the scan; the segmentation
+handler writes into the scan (segmentation/segmentation-NN.nrrd), after the image (image/image.nii.gz).
 
 Where the same subject or image is also in other sources, the scan merges their data: each `Contribution` of a
 ScanSource is what another source gives the scan, exported with that source's own handlers. The dataset lists every
@@ -19,10 +22,12 @@ source it draws from (other_sources), so that a source that gives all its data t
 dataset of its own; its converter, if it has subjects of its own too, leaves out the subjects that live elsewhere, so
 that each person is stored once.
 
-Each data file is written with a JSON file of the same name that names its source: image.nii.gz and image.json, and
-numbered files for the rest (segmentation-01.nrrd and segmentation-01.json, mesh-01/ and mesh-01.json, landmarks-01/
-and landmarks-01.json, ...), the converted
-source's own first, then those of the contributions in their order.
+Each data file is written into the folder of its kind with a JSON file of the same name that names its source:
+image/image.nii.gz and image/image.json, and numbered files for the rest (segmentation/segmentation-01.nrrd and
+segmentation-01.json, mesh/mesh-01.zip and mesh-01.json, landmarks/landmarks-01.zip and landmarks-01.json, ...), the
+converted source's own first, then those of the contributions in their order. A source whose data was made by several
+raters, or in several sessions, gives the scan one contribution per rater and session (`rater`, `session`): each is a
+file of its own, numbered in the order the contributions are given.
 
 Subjects are numbered in the natural order of their source_subject_id (case_2 before case_10), and the scans of a
 subject by days_from_baseline (scans without one last), then the converted source's own scans before the scans that
@@ -46,6 +51,7 @@ import multiprocessing.connection
 import os
 import re
 import shutil
+import tempfile
 import threading
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -60,7 +66,7 @@ from tqdm import tqdm
 
 from . import layout
 from ._version import SCHEMA_VERSION, is_compatible_schema_version
-from .archive import model_folder_files, pack_scan
+from .archive import folder_files, zip_folder
 from .export import export_image as export_image_file
 from .landmarks import labels as landmark_labels
 from .landmarks import read_landmarks
@@ -196,6 +202,10 @@ class _ProvidedData(BaseModel):
     mesh_origin: Origin = Field("source", description="Origin of every mesh, or label -> origin")
     nurbs_origin: Origin = Field("source", description="Origin of every NURBS surface, or label -> origin")
     landmarks_origin: Origin = Field("source", description="Origin of every landmark, or label -> origin")
+    rater: str | None = Field(
+        None, description="Who made this data, in the words of the source, where the source has several raters"
+    )
+    session: int | None = Field(None, ge=1, description="Which of a rater's repeated sessions this data is from")
     remarks: str | None = Field(None, description="Remarks about this source's data of the scan, for each of its files")
 
     model_config = ConfigDict(strict=True, extra="forbid", validate_assignment=True)
@@ -207,7 +217,7 @@ class _ProvidedData(BaseModel):
 
     def has_data(self) -> bool:
         return self.image_path is not None or any(
-            getattr(self, f"{kind}_paths") for kind in ("segmentation", *layout.FOLDER_KINDS)
+            getattr(self, f"{kind}_paths") for kind in layout.LABELED_KINDS
         )
 
 
@@ -246,8 +256,8 @@ class ScanSource(_ProvidedData):
                 raise ValueError("A scan with data of the converted source needs its source_scan_id.")
             if not self.contributions:
                 raise ValueError("A scan needs a source_scan_id or at least one contribution.")
-        given = [(c.source_id, c.source_scan_id, *(tuple(map(str, getattr(c, f"{kind}_paths") or ()))
-                                                   for kind in ("segmentation", *layout.FOLDER_KINDS)))
+        given = [(c.source_id, c.source_scan_id, c.rater, c.session,
+                  *(tuple(map(str, getattr(c, f"{kind}_paths") or ())) for kind in layout.LABELED_KINDS))
                  for c in self.contributions]
         if len(set(given)) != len(given):  # a source may give several files, but not the same ones twice
             raise ValueError(f"Scan '{self.key}' has the same contribution twice: {[c.source_id for c in self.contributions]}.")
@@ -393,15 +403,13 @@ def _align_to_image(scan_path: Path) -> list[str]:
     and origin but another spacing in its header holds the image's voxels too, and is given the image's grid voxel for
     voxel (_same_voxels_other_spacing); the warnings returned say so. Raise if a segmentation is on another grid."""
     warnings = []
-    image = scan_path / layout.IMAGE_FILE
+    image = layout.data_file(scan_path, "image")
     if not image.is_file():
         return warnings
     image_grid = _grid(image)
-    for entry in sorted(scan_path.iterdir()):
-        parsed = layout.parse_scan_entry(entry.name)
-        if parsed is None or parsed[0] != "segmentation" or parsed[2] != "data":
+    for kind, _, role, path in layout.scan_entries(scan_path):
+        if kind != "segmentation" or role != "data":
             continue
-        path = entry
         other_grid = _grid(path)
         voxel_map = _voxel_map(image_grid, other_grid)
         if voxel_map is None and _same_voxels_other_spacing(image_grid, other_grid):
@@ -740,7 +748,7 @@ class DatasetConverter:
             self.logger.warning(warning)
         if scan.registered_to is not None:
             info.registered_to = scan_names[scan.registered_to]
-        pack_scan(scan_path)
+        layout.remove_empty_kind_folders(scan_path)
         info.save(scan_path / layout.SCAN_JSON)
 
     def _export_provided(
@@ -760,6 +768,8 @@ class DatasetConverter:
                 source_files=describe_source_files(given, self.sources_root) or None,
                 subset=data.subset,
                 source_split=data.source_split,
+                rater=data.rater,
+                session=data.session,
                 license=data.license.of(kind) if data.license else None,
                 remarks=data.remarks,
             )
@@ -768,6 +778,7 @@ class DatasetConverter:
             image_path = layout.data_file(scan_path, "image")
             if image_path.exists():
                 raise ValueError(f"{where} gives an image, but the scan has one already.")
+            image_path.parent.mkdir(exist_ok=True)
             handlers.export_image(data, image_path)
             if not image_path.is_file():
                 raise RuntimeError(f"export_image wrote no image for {where}.")
@@ -778,6 +789,7 @@ class DatasetConverter:
                 raise ValueError(f"{where} has segmentation files, but no export_segmentation handler is set.")
             number = numbers["segmentation"] + 1
             segmentation_path = layout.data_file(scan_path, "segmentation", number)
+            segmentation_path.parent.mkdir(exist_ok=True)
             handlers.export_segmentation(data, segmentation_path)
             labels = read_segmentation_labels(segmentation_path) if segmentation_path.is_file() else []
             if labels:
@@ -789,21 +801,24 @@ class DatasetConverter:
                 segmentation_path.unlink(missing_ok=True)
                 self.logger.warning(f"{where}: its segmentation holds no labels and is left out.")
 
-        for kind in layout.FOLDER_KINDS:
+        for kind in layout.ZIP_KINDS:
             if not getattr(data, f"{kind}_paths"):
                 continue
             handler = getattr(handlers, f"export_{kind}")
             if handler is None:
                 raise ValueError(f"{where} has {kind} files, but no export_{kind} handler is set.")
             number = numbers[kind] + 1
-            folder = layout.model_folder(scan_path, kind, number)
-            folder.mkdir()
-            handler(data, folder)
-            files = model_folder_files(folder, kind)
-            if kind == "landmarks":
-                labels = landmark_labels(read_landmarks(folder)) if files else []
-            else:
-                labels = sorted({path.stem for path in files})
+            zip_path = layout.data_file(scan_path, kind, number)
+            with tempfile.TemporaryDirectory(prefix=f"bonehub-{kind}-") as folder:
+                folder = Path(folder)
+                handler(data, folder)
+                files = folder_files(folder, kind)
+                if kind == "landmarks":
+                    labels = landmark_labels(read_landmarks(folder)) if files else []
+                else:
+                    labels = sorted({path.stem for path in files})
+                if labels:
+                    zip_folder(folder, zip_path, kind)
             if labels:
                 origin = getattr(data, f"{kind}_origin")
                 info = file_info(kind, LabeledFileInfo)
@@ -811,5 +826,4 @@ class DatasetConverter:
                 info.save(layout.data_json(scan_path, kind, number))
                 numbers[kind] = number
             else:
-                shutil.rmtree(folder)
                 self.logger.warning(f"{where}: no {kind} files were written.")

@@ -1,15 +1,13 @@
 """Command line of BoneHub-Format.
 
     python -m bonehub_format validate DATABASE [--publishing] [--registry SOURCE]
-    python -m bonehub_format pack DATABASE
-    python -m bonehub_format unpack DATABASE [--overwrite]
     python -m bonehub_format index DATABASE
     python -m bonehub_format prepare DATABASE --repo-id ORG/NAME --title TITLE [--description-file FILE]
                                               [--homepage URL] [--github-repo ORG/NAME] [--webpage-options FILE]
                                               [--registry SOURCE]
     python -m bonehub_format upload DATABASE --repo-id ORG/NAME [--commit-message TEXT] [--registry SOURCE]
 
-DATABASE is the root folder of a database. prepare gets it ready to upload: it packs the zips, rebuilds the index,
+DATABASE is the root folder of a database. prepare gets it ready to upload: it rebuilds the index,
 validates it, and writes the Hugging Face files (README.md, LICENSE.md, .gitattributes, .gitignore, upload.md) and
 github-webpage/. The webpage options file is a JSON object of build_webpage arguments, e.g. {"subtitle": ...,
 "about_html": ..., "contact_html": ..., "note_html": ..., "logo_link": ..., "analytics_html": ...}.
@@ -52,9 +50,6 @@ def main(argv: list[str] | None = None) -> int:
 
     validate = commands.add_parser("validate", help="check a database")
     validate.add_argument("--publishing", action="store_true", help="also check that it is ready to upload")
-    commands.add_parser("pack", help="bring the mesh.zip and nurbs.zip of every scan up to date")
-    unpack = commands.add_parser("unpack", help="extract the zips of every scan into mesh/ and nurbs/ folders")
-    unpack.add_argument("--overwrite", action="store_true", help="also replace folders that exist")
     commands.add_parser("index", help="rebuild the index")
     prepare = commands.add_parser("prepare", help="get a database ready to upload to Hugging Face")
     prepare.add_argument("--repo-id", required=True, help="Hugging Face repository, e.g. BoneHub/<database>")
@@ -76,18 +71,11 @@ def main(argv: list[str] | None = None) -> int:
         )
     args = parser.parse_args(argv)
 
-    from .archive import pack, unpack
     from .validate import validate as validate_root
 
     if args.command == "validate":
         registry = _registry(args.registry, optional=True)
         return _print_problems(validate_root(args.root, publishing=args.publishing, registry=registry))
-    if args.command == "pack":
-        print(f"{len(pack(args.root))} zip(s) written.")
-        return 0
-    if args.command == "unpack":
-        print(f"{len(unpack(args.root, args.overwrite))} folder(s) written.")
-        return 0
     if args.command == "index":
         from .index import build_index
 
@@ -111,10 +99,9 @@ def main(argv: list[str] | None = None) -> int:
     from .webpage import build_webpage
 
     registry = _registry(args.registry, optional=False)
-    print(f"{len(pack(args.root))} zip(s) written.")
     build_index(args.root)
     print("Index rebuilt.")
-    problems = validate_root(args.root, publishing=True, registry=registry, zips_checked=True)  # pack just checked them
+    problems = validate_root(args.root, publishing=True, registry=registry)
     if problems:
         print("The database is not ready to upload:")
         return _print_problems(problems)

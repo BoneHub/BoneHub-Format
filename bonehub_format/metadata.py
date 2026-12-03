@@ -268,6 +268,12 @@ class FileInfo(_Metadata):
     )
     subset: str | None = Field(None, description="The collection of the source the scan belongs to")
     source_split: str | None = Field(None, description="Split of the source dataset, e.g. train, val or test")
+    rater: str | None = Field(
+        None, description="Who made the file's data, in the words of the source, where the source has several raters"
+    )
+    session: int | None = Field(
+        None, ge=1, description="Which of a rater's repeated sessions (tries) the file's data is from, counted from 1"
+    )
     license: str | None = Field(None, description="License of the file, where it differs from its source's (or subset's)")
     remarks: str | None = Field(None, description="Remarks about the file")
 
@@ -278,7 +284,8 @@ class FileInfo(_Metadata):
 
 
 class LabeledFileInfo(FileInfo):
-    """segmentation-NN.json, mesh-NN.json, nurbs-NN.json: a data file that holds labels, and the origin of each."""
+    """segmentation-NN.json, mesh-NN.json, nurbs-NN.json, landmarks-NN.json: a data file that holds labels, and the
+    origin of each."""
 
     labels: dict[str, str] = Field(default_factory=dict, description="Label -> origin, in label map order")
 

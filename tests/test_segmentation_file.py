@@ -99,15 +99,15 @@ class TestSegmentationFile(unittest.TestCase):
         with self.assertRaises(ValueError):
             write_segmentation({"FEMUR_LEFT": self.np.ones((4, 8, 7), dtype=bool)}, self.reference, self.tmp / "x.seg.nrrd")
 
-    def test_instances_and_raters_of_one_label(self):
+    def test_instances_of_one_label(self):
         first, second = self.np.zeros((4, 8, 8), dtype=bool), self.np.zeros((4, 8, 8), dtype=bool)
         first[0], second[2] = True, True
         path = self.tmp / "instances.seg.nrrd"
         masks = {Segment("LIVER_TUMOR", instance=1): first, Segment("LIVER_TUMOR", instance=2): second,
-                 Segment("LIVER", rater="A"): first | second}
+                 Segment("LIVER"): first | second}
         self.assertEqual(write_segmentation(masks, self.reference, path), ["LIVER", "LIVER_TUMOR"])
         _, segments = read_segmentation(path)
-        self.assertEqual(sorted(s.id for s in segments), ["LIVER@A", "LIVER_TUMOR#1", "LIVER_TUMOR#2"])
+        self.assertEqual(sorted(s.id for s in segments), ["LIVER", "LIVER_TUMOR#1", "LIVER_TUMOR#2"])
         both = self.sitk.GetArrayFromImage(read_label_mask(path, "LIVER_TUMOR")).astype(bool)
         self.assertTrue(self.np.array_equal(both, first | second))
         one = self.sitk.GetArrayFromImage(read_label_mask(path, "LIVER_TUMOR", instance=2)).astype(bool)

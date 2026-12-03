@@ -2,6 +2,7 @@ import json
 import shutil
 import tempfile
 import tracemalloc
+import zipfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -160,19 +161,21 @@ class TestEditInPlace(unittest.TestCase):
         iges.write_bytes(b"IGES")
         self.assertEqual(update_model_files(self.scan, "nurbs", {"FEMUR_LEFT": iges}, origin="derived:tool@1.0"), ["FEMUR_LEFT"])
         self.assertEqual(self.origins("nurbs"), {"FEMUR_LEFT": "derived:tool@1.0"})
-        self.assertTrue((self.scan.path / "nurbs-01" / "FEMUR_LEFT.iges").is_file())
-        self.assertTrue(layout.model_zip(self.scan.path, "nurbs", 1).is_file())
+        nurbs_zip = layout.data_file(self.scan.path, "nurbs", 1)
+        with zipfile.ZipFile(nurbs_zip) as archive:
+            self.assertEqual(archive.namelist(), ["FEMUR_LEFT.iges"])  # the suffix in lower case
+        self.assertFalse((self.scan.path / "nurbs" / "nurbs-01").exists())  # zips only
         self.assertEqual(validate(self.root, publishing=False), [])
 
-        # a downloaded copy has only the zips
-        shutil.rmtree(self.scan.path / "mesh-01")
         stl = self.tmp / "tibia.stl"
         stl.write_bytes(b"solid TIBIA_LEFT\nendsolid TIBIA_LEFT\n")
         update_model_files(self.scan, "mesh", {"TIBIA_LEFT": stl}, origin="manual", number=1)
+        with zipfile.ZipFile(layout.data_file(self.scan.path, "mesh", 1)) as archive:
+            self.assertEqual(archive.namelist(), ["FEMUR_LEFT.stl", "TIBIA_LEFT.stl"])
         self.assertEqual(self.origins("mesh"), {"FEMUR_LEFT": "derived:test-mesher@1.0", "TIBIA_LEFT": "manual"})
 
         self.assertEqual(update_model_files(self.scan, "nurbs", remove=["FEMUR_LEFT"], number=1), [])
-        self.assertFalse(layout.model_zip(self.scan.path, "nurbs", 1).exists())
+        self.assertFalse((self.scan.path / "nurbs").exists())  # the zip, its JSON file and the empty folder are gone
         self.assertIsNone(self.origins("nurbs"))
         with self.assertRaises(ValueError):
             update_model_files(self.scan, "mesh", {"TIBIA_LEFT": iges}, origin="manual", number=1)  # .iges is not a mesh

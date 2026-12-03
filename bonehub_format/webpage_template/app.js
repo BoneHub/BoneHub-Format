@@ -69,10 +69,31 @@ const folderUrl = (path) => `https://huggingface.co/datasets/${site.repo}/tree/m
 const pad = (number) => String(number).padStart(2, "0");
 const labelsOf = (scan, kind) => scan[kind] || [];
 
+/** The name of a data file, and its path in the scan folder: each kind has a folder of its own. */
 function fileName(kind, number) {
     if (kind === "image") return "image.nii.gz";
     if (kind === "segmentation") return `segmentation-${pad(number)}.nrrd`;
     return `${kind}-${pad(number)}.zip`;
+}
+
+const filePath = (kind, number) => `${kind}/${fileName(kind, number)}`;
+
+/** "rater 2, session 3" for a file of one of several raters or sessions, else "". */
+function raterSession(file) {
+    return [file.rater != null ? `rater ${file.rater}` : null, file.session != null ? `session ${file.session}` : null].filter(Boolean).join(", ");
+}
+
+/** Files of a kind past this many are folded away behind their kind, in the table and in the data card. */
+const FILES_SHOWN = 3;
+
+/** The files of a scan, kind by kind: [kind, files]. */
+function filesByKind(scan) {
+    const groups = new Map();
+    for (const file of scan.files) {
+        if (!groups.has(file.kind)) groups.set(file.kind, []);
+        groups.get(file.kind).push(file);
+    }
+    return [...groups];
 }
 
 /** The labels a scan has in files of the given kinds (all labelled kinds by default), without repeats. */
@@ -570,21 +591,28 @@ function sortFiltered() {
 
 // ------------------------------------------------------------------------------------------------------------ table
 
+function downloadButton(scan, file, numbered) {
+    const name = fileName(file.kind, file.number);
+    const label = `${KIND_NAMES[file.kind]}${numbered ? ` ${pad(file.number)}` : ""}`;
+    const source = site.sources[file.source] || {};
+    const from = `Source: ${file.source} ${esc(source.name || "")}`;
+    const who = raterSession(file) ? `<br>${esc(raterSession(file))}` : "";
+    if (file.published) {
+        const tip = `<strong>${esc(name)}</strong> (${humanSize(file.size)})${who}<br>${from}<br>License: ${esc(file.license)}`;
+        return `<a class="dl" href="${fileUrl(`${scan.scan}/${filePath(file.kind, file.number)}`)}" download="${esc(name)}" data-tip="${esc(tip)}">${label}<span class="size">${humanSize(file.size)}</span></a>`;
+    }
+    const tip = `<strong>${esc(name)}</strong> is not in the repository: its license is ${esc(file.license || "unknown")}.${who}<br>${from}: obtain it there.`;
+    return `<a class="dl locked" href="${esc(source.url || registryUrl(file.source))}" target="_blank" rel="noopener noreferrer" data-tip="${esc(tip)}"><span aria-hidden="true">🔒</span> ${label}</a>`;
+}
+
+/** A download button per file; the files of a kind with many (several raters and sessions) behind one button. */
 function downloadButtons(scan) {
-    const counts = {};
-    for (const file of scan.files) counts[file.kind] = (counts[file.kind] || 0) + 1;
-    return scan.files
-        .map((file) => {
-            const name = fileName(file.kind, file.number);
-            const label = `${KIND_NAMES[file.kind]}${counts[file.kind] > 1 ? ` ${pad(file.number)}` : ""}`;
-            const source = site.sources[file.source] || {};
-            const from = `Source: ${file.source} ${esc(source.name || "")}`;
-            if (file.published) {
-                const tip = `<strong>${esc(name)}</strong> (${humanSize(file.size)})<br>${from}<br>License: ${esc(file.license)}`;
-                return `<a class="dl" href="${fileUrl(`${scan.scan}/${name}`)}" download="${esc(name)}" data-tip="${esc(tip)}">${label}<span class="size">${humanSize(file.size)}</span></a>`;
-            }
-            const tip = `<strong>${esc(name)}</strong> is not in the repository: its license is ${esc(file.license || "unknown")}.<br>${from}: obtain it there.`;
-            return `<a class="dl locked" href="${esc(source.url || registryUrl(file.source))}" target="_blank" rel="noopener noreferrer" data-tip="${esc(tip)}"><span aria-hidden="true">🔒</span> ${label}</a>`;
+    return filesByKind(scan)
+        .map(([kind, files]) => {
+            const buttons = files.map((file) => downloadButton(scan, file, files.length > 1)).join("");
+            if (files.length <= FILES_SHOWN) return buttons;
+            const size = files.reduce((sum, f) => sum + (f.published ? f.size || 0 : 0), 0);
+            return `<details class="dl-group"><summary class="dl">${KIND_NAMES[kind]} ×${files.length}<span class="size">${humanSize(size)}</span></summary><div class="downloads">${buttons}</div></details>`;
         })
         .join("");
 }
@@ -685,6 +713,8 @@ function fileSection(scan, file, info, details, truncated) {
     const title = `${KIND_NAMES[file.kind]}${file.kind === "image" ? "" : ` ${pad(file.number)}`}`;
     const meta = facts([
         ["Source", sourceName(file.source, details)],
+        ["Rater", file.rater != null ? esc(file.rater) : null],
+        ["Session", file.session != null ? fmt(file.session) : null],
         ["ID in source", info && info.sourceScanId ? `<code>${esc(info.sourceScanId)}</code>` : null],
         ["Collection", info && info.subset ? esc(info.subset) : null],
         ["License", esc(file.license || "Unknown") + (file.published ? "" : ' <span class="badge">not published</span>')],
@@ -695,9 +725,9 @@ function fileSection(scan, file, info, details, truncated) {
         .map(([origin, list]) => `<h5>${esc(originName(origin))} <span class="muted">(${list.length})</span></h5>${labelList(list, file.kind === "segmentation" ? truncated : new Set())}`)
         .join("");
     const link = file.published
-        ? `<a class="dl" href="${fileUrl(`${scan.scan}/${name}`)}" download="${esc(name)}">Download<span class="size">${humanSize(file.size)}</span></a>`
+        ? `<a class="dl" href="${fileUrl(`${scan.scan}/${filePath(file.kind, file.number)}`)}" download="${esc(name)}">Download<span class="size">${humanSize(file.size)}</span></a>`
         : "";
-    return `<article class="file"><header class="file-header"><h4>${title} <code class="muted">${esc(name)}</code></h4>${link}</header>${meta}${labels}</article>`;
+    return `<article class="file"><header class="file-header"><h4>${title} <code class="muted">${esc(filePath(file.kind, file.number))}</code></h4>${link}</header>${meta}${labels}</article>`;
 }
 
 function cardHtml(scan, details) {
@@ -755,7 +785,13 @@ function cardHtml(scan, details) {
             <h3>Data</h3>
             ${(({ total, perKind }) => (total ? `<p class="card-summary">${fmt(total)} structures <span class="muted">(${esc(perKind)})</span></p>` : `<p class="muted">No structures</p>`))(structureCounts(scan))}
             ${truncated.size ? `<p class="muted"><sup class="border-mark">*</sup> touches the image border, so probably cut off by the field of view</p>` : ""}
-            ${scan.files.map((file) => fileSection(scan, file, fileInfo(file), details, truncated)).join("")}
+            ${filesByKind(scan)
+                .map(([kind, files]) => {
+                    const sections = files.map((file) => fileSection(scan, file, fileInfo(file), details, truncated)).join("");
+                    if (files.length <= FILES_SHOWN) return sections;
+                    return `<details class="file-group"><summary>${KIND_NAMES[kind]}: ${fmt(files.length)} files</summary>${sections}</details>`;
+                })
+                .join("")}
         </section>
         <section class="card-section">
             <h3>Dataset</h3>
@@ -846,7 +882,7 @@ function exportCsv() {
         const urls = KINDS.map((kind) =>
             scan.files
                 .filter((f) => f.kind === kind)
-                .map((f) => (f.published ? fileUrl(`${scan.scan}/${fileName(kind, f.number)}`) : `restricted (source ${f.source})`))
+                .map((f) => (f.published ? fileUrl(`${scan.scan}/${filePath(kind, f.number)}`) : `restricted (source ${f.source})`))
                 .join(" ")
         );
         lines.push(
@@ -911,7 +947,7 @@ function initBrowser() {
     });
     const rows = document.getElementById("scan-rows");
     rows.addEventListener("click", (event) => {
-        if (event.target.closest("a, button")) return; // the download links act on their own
+        if (event.target.closest("a, button, summary, .dl-group")) return; // the download links act on their own
         const row = event.target.closest("tr[data-scan]");
         if (row) openCard(Number(row.dataset.scan));
     });

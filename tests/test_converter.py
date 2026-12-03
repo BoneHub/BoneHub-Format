@@ -8,7 +8,8 @@ from pathlib import Path
 import SimpleITK as sitk
 
 import support
-from bonehub_format import Database, layout, pack, unpack, validate
+from bonehub_format import Database, layout, validate
+from bonehub_format.archive import write_zip
 from bonehub_format.converter import DatasetConversionError, natural_key
 from bonehub_format.segmentation_file import read_segmentation
 
@@ -38,17 +39,17 @@ class ConvertedDataset(unittest.TestCase):
     def test_layout_and_metadata(self):
         scan_folder = self.root / "ds-0003" / "sub-000002" / "scan-02"
         self.assertEqual(
-            sorted(p.name for p in scan_folder.iterdir()),
-            ["image.json", "image.nii.gz", "mesh-01", "mesh-01.json", "mesh-01.zip", "scan.json", "segmentation-01.json",
-             "segmentation-01.nrrd"],
+            sorted(p.relative_to(scan_folder).as_posix() for p in scan_folder.rglob("*")),
+            ["image", "image/image.json", "image/image.nii.gz", "mesh", "mesh/mesh-01.json", "mesh/mesh-01.zip",
+             "scan.json", "segmentation", "segmentation/segmentation-01.json", "segmentation/segmentation-01.nrrd"],
         )
         info = json.loads((scan_folder / "scan.json").read_text())
         self.assertEqual(info, {"modality": "CT", "age": 60, "registered_to": "scan-01"})
-        self.assertEqual(json.loads((scan_folder / "image.json").read_text()),
+        self.assertEqual(json.loads((scan_folder / "image" / "image.json").read_text()),
                          {"source": 3, "source_scan_id": "case_2/mr", "source_files": ["source/case_2/mr/image.nii.gz"]})
-        segmentation = json.loads((scan_folder / "segmentation-01.json").read_text())
+        segmentation = json.loads((scan_folder / "segmentation" / "segmentation-01.json").read_text())
         self.assertEqual(segmentation["labels"], {"FEMUR_LEFT": "source", "FEMUR_RIGHT": "source"})
-        mesh = json.loads((scan_folder / "mesh-01.json").read_text())
+        mesh = json.loads((scan_folder / "mesh" / "mesh-01.json").read_text())
         self.assertEqual(mesh, {"source": 3, "source_scan_id": "case_2/mr", "source_files": ["source/case_2/mr/FEMUR_LEFT.stl"],
                                 "labels": {"FEMUR_LEFT": "derived:test-mesher@1.0"}})
         subject = json.loads((self.root / "ds-0003" / "sub-000002" / "subject.json").read_text())
@@ -61,14 +62,14 @@ class ConvertedDataset(unittest.TestCase):
         self.assertTrue(self.log.parent == self.root / layout.LOGS_DIR)
 
     def test_integer_ct_is_stored_as_int16(self):
-        image = sitk.ReadImage(str(self.root / "ds-0003" / "sub-000001" / "scan-01" / "image.nii.gz"))
+        image = sitk.ReadImage(str(self.root / "ds-0003" / "sub-000001" / "scan-01" / "image" / "image.nii.gz"))
         self.assertEqual(image.GetPixelID(), sitk.sitkInt16)
         source = sitk.ReadImage(str(self.source / "case_1" / "ct" / "image.nii.gz"))
         self.assertEqual(sitk.GetArrayFromImage(image).tolist(), sitk.GetArrayFromImage(source).tolist())
 
-    def test_mesh_zip_matches_the_folder(self):
+    def test_mesh_zip(self):
         scan = Database(self.root).dataset(3).subject(1).scan(1)
-        with zipfile.ZipFile(scan.path / "mesh-01.zip") as archive:
+        with zipfile.ZipFile(scan.path / "mesh" / "mesh-01.zip") as archive:
             self.assertEqual(archive.namelist(), ["FEMUR_LEFT.stl"])
         [mesh] = scan.files("mesh")
         self.assertEqual(list(mesh.model_files()), ["FEMUR_LEFT"])
@@ -138,7 +139,7 @@ class TestMergedScans(unittest.TestCase):
 
     def _assert_on_the_image_grid(self, root: Path):
         scan = Database(root).dataset(3).subject(1).scan(1)
-        image = sitk.ReadImage(str(scan.path / layout.IMAGE_FILE))
+        image = sitk.ReadImage(str(scan.image_path))
         (home,), (provider,) = (read_segmentation(data.path)[0] for data in scan.files("segmentation"))
         for mask in (home, provider):
             self.assertEqual(mask.GetSize(), image.GetSize())
@@ -171,7 +172,7 @@ class TestMergedScans(unittest.TestCase):
         root = self._convert_with_moved_labels("rounded", rounded)
         self._assert_on_the_image_grid(root)
         scan = Database(root).dataset(3).subject(1).scan(1)
-        image = sitk.ReadImage(str(scan.path / layout.IMAGE_FILE))
+        image = sitk.ReadImage(str(scan.image_path))
         for data in scan.files("segmentation"):
             self.assertEqual(read_segmentation(data.path)[0][0].GetSpacing(), image.GetSpacing())
         log = next((root / "logs").glob("ds-0003_*.log")).read_text()
@@ -274,33 +275,34 @@ class TestConverterRuns(unittest.TestCase):
             converter.export_to_bonehub_format(self.root, 2, overwrite=True, num_workers=1, verbose=False)
         self.assertTrue((other / "notes.txt").exists())
 
-    def test_pack_unpack_and_validation_of_edits(self):
+    def test_zips_and_validation_of_edits(self):
         source = support.make_source(self.tmp / "source", {"a": ["ct"]})
         support.SyntheticConverter(source).export_to_bonehub_format(self.root, 1, num_workers=1, verbose=False)
         scan_folder = self.root / "ds-0001" / "sub-000001" / "scan-01"
-        mesh_folder, mesh_zip = scan_folder / "mesh-01", scan_folder / "mesh-01.zip"
+        mesh_zip = scan_folder / "mesh" / "mesh-01.zip"
         zip_bytes = mesh_zip.read_bytes()
-        self.assertEqual(pack(self.root), [])  # up to date
-        (mesh_folder / "FEMUR_LEFT.stl").write_bytes(b"solid changed\nendsolid changed\n")
-        self.assertTrue(any("run pack" in p for p in validate(self.root)))
-        self.assertFalse(any("run pack" in p for p in validate(self.root, zips_checked=True)))  # trusts a pack just run
-        self.assertEqual(pack(self.root), [mesh_zip])
+        stl = b"solid FEMUR_LEFT\nendsolid FEMUR_LEFT\n"
+        write_zip(mesh_zip, "mesh", {"FEMUR_LEFT.stl": stl})
+        self.assertEqual(mesh_zip.read_bytes(), zip_bytes)  # the same files give the same zip
         self.assertEqual(validate(self.root), [])
 
-        mesh_zip.rename(mesh_zip.with_suffix(".moved"))  # a missing zip is a problem even after a pack
-        self.assertTrue(any("has no mesh-01.zip" in p for p in validate(self.root, publishing=True, zips_checked=True)))
+        write_zip(mesh_zip, "mesh", {"FEMUR_LEFT.stl": stl, "FEMUR_RIGHT.stl": stl})
+        self.assertTrue(any("but the files are of ['FEMUR_LEFT', 'FEMUR_RIGHT']" in p for p in validate(self.root)))
+        with zipfile.ZipFile(mesh_zip, "w") as archive:
+            archive.writestr("NOT_A_BONE.stl", b"")
+        self.assertTrue(any("NOT_A_BONE" in p for p in validate(self.root)))
+        mesh_zip.write_bytes(zip_bytes)
+
+        mesh_zip.rename(mesh_zip.with_suffix(".moved"))
+        self.assertTrue(any("describes mesh-01.zip, which is missing" in p for p in validate(self.root)))
         mesh_zip.with_suffix(".moved").rename(mesh_zip)
 
-        shutil.rmtree(mesh_folder)  # as downloaded: only the zip
-        self.assertEqual(list(Database(self.root).dataset(1).subject(1).scan(1).files("mesh")[0].model_files()), ["FEMUR_LEFT"])
-        self.assertEqual(validate(self.root), [])
-        self.assertEqual(unpack(self.root), [mesh_folder])
-        (mesh_folder / "FEMUR_LEFT.stl").write_bytes(b"solid FEMUR_LEFT\nendsolid FEMUR_LEFT\n")
-        pack(self.root)
-        self.assertEqual(mesh_zip.read_bytes(), zip_bytes)  # the same files give the same zip
-
-        (mesh_folder / "NOT_A_BONE.stl").write_bytes(b"")
-        self.assertTrue(any("NOT_A_BONE" in p for p in validate(self.root)))
+        (scan_folder / "mesh" / "mesh-01").mkdir()  # an unpacked folder is not part of a scan
+        (scan_folder / "nurbs").mkdir()  # nor is a kind folder without data
+        (scan_folder / "image.nii.gz").write_bytes(b"")  # nor an image outside image/
+        problems = validate(self.root)
+        for expected in ("mesh-01: not a mesh file of a scan", "nurbs: is empty", "image.nii.gz: not part of a scan folder"):
+            self.assertTrue(any(expected in p for p in problems), (expected, problems))
 
 
 if __name__ == "__main__":

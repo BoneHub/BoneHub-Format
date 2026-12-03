@@ -1,9 +1,9 @@
 """Convert the meshes of BoneHub-format datasets to NURBS surfaces (IGES format) using Rhino3D.
 
-For every scan of each given dataset, each mesh of each mesh file (mesh-NN/ or mesh-NN.zip) is converted with the
-`mesh2nurbs-rhino3d` CLI and saved in the NURBS file of the same source (nurbs-M/<LABEL>.iges, a new one if the scan
-has none from that source); its JSON file then lists the new NURBS surfaces, with the origin
-derived:mesh2nurbs-rhino3d@<version>, and nurbs-M.zip is brought up to date. The quad remesh edge length is
+For every scan of each given dataset, each mesh of each mesh file (mesh/mesh-NN.zip) is converted with the
+`mesh2nurbs-rhino3d` CLI and saved in the NURBS file of the same source (<LABEL>.iges in nurbs/nurbs-M.zip, a new one
+if the scan has none from that source); its JSON file then lists the new NURBS surfaces, with the origin
+derived:mesh2nurbs-rhino3d@<version>. The quad remesh edge length is
 chosen per bone from its body region (see QUADREMESH_LENGTH_PER_REGION and QUADREMESH_LENGTH_PER_LABEL below).
 
 Requires the `mesh2nurbs-rhino3d` CLI on PATH, e.g. by activating its conda env first (with bonehub-format installed
@@ -29,7 +29,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-from bonehub_format import Database, LabeledFileInfo, layout, pack_scan, section_of, validate
+from bonehub_format import Database, LabeledFileInfo, layout, section_of, validate
+from bonehub_format.archive import read_zip, write_zip
 
 DEFAULT_ROOT = Path("/mnt/nas/BoneHub/Harmonized_Databases/MyDatabase")
 
@@ -123,17 +124,17 @@ def convert_mesh_file(scan, mesh, origin: str, args: argparse.Namespace) -> list
     failures = []
     meshes = mesh.model_files()
     number, nurbs_info = _nurbs_file(scan, mesh)
-    nurbs_folder = layout.model_folder(scan.path, "nurbs", number)
+    nurbs_zip = layout.data_file(scan.path, "nurbs", number)
+    contents: dict[str, bytes] = read_zip(nurbs_zip, "nurbs") if nurbs_zip.is_file() else {}
     converted = []
     for label, files in meshes.items():
-        output_path = nurbs_folder / f"{label}.iges"
-        if output_path.exists() and not args.overwrite:
-            print(f"NURBS surface already exists at `{output_path}`. Skipping generation.")
+        name = f"{label}.iges"
+        if name in contents and not args.overwrite:
+            print(f"NURBS surface {name} already exists in `{nurbs_zip}`. Skipping generation.")
             converted.append(label)
             continue
 
-        # The CLI writes <stem>.iges next to the input mesh, so run it on a copy in a temporary folder
-        # rather than writing into the scan's mesh folder (the mesh may also be inside mesh.zip).
+        # The CLI writes <stem>.iges next to the input mesh, so run it on a copy in a temporary folder.
         with tempfile.TemporaryDirectory() as tmp:
             input_path = Path(tmp) / f"{label}.stl"
             result_path = input_path.with_suffix(".iges")
@@ -149,17 +150,16 @@ def convert_mesh_file(scan, mesh, origin: str, args: argparse.Namespace) -> list
                 print(f"WARNING: Failed to create NURBS surface for {scan.key} {label} (exit code {returncode}).")
                 failures.append(f"{scan.key} {label}")
                 continue
-            nurbs_folder.mkdir(exist_ok=True)
-            shutil.copyfile(result_path, output_path)
-            print(f"Successfully created NURBS surface at `{output_path}`.")
+            contents[name] = result_path.read_bytes()
+            print(f"Successfully created the NURBS surface of {label}.")
             converted.append(label)
 
     if args.dry_run or not converted:
         return failures
+    write_zip(nurbs_zip, "nurbs", contents)
     origins = dict(nurbs_info.labels)
     origins.update({label: origins.get(label, origin) if not args.overwrite else origin for label in converted})
     nurbs_info.set_labels(list(origins), origins)
-    pack_scan(scan.path)
     nurbs_info.save(layout.data_json(scan.path, "nurbs", number))
     return failures
 

@@ -8,8 +8,9 @@ One rule lays out every file (write_regions): the segments, in label map order, 
 they overlap nothing, and are numbered 1, 2, ... within it.
 
 A label may have several segments in one file, told apart by their instance (lesion 1, lesion 2; the fragments of a
-broken bone, the main fragment first) or rater (the readers of a dataset with several). Together they are the label's
-region. Each segment's header tags hold BoneHubLabel and, where they apply, BoneHubInstance and BoneHubRater.
+broken bone, the main fragment first). Together they are the label's region. Each segment's header tags hold
+BoneHubLabel and, where it applies, BoneHubInstance. The segmentations of several raters are several files (the rater
+is in a file's JSON file, see metadata.FileInfo).
 
     write_segmentation({LabelMap.FEMUR_LEFT: mask, ...}, reference, path)   one binary mask per label (or Segment)
     write_regions({Segment(...): region, ...}, reference, path)             each segment's box, made when needed
@@ -66,27 +67,25 @@ def _label(label: LabelMap | str) -> LabelMap:
 
 @dataclass(frozen=True)
 class Segment:
-    """One segment of a segmentation file: its label, its layer and number within the layer, and its instance and
-    rater where the file holds several segments of the label."""
+    """One segment of a segmentation file: its label, its layer and number within the layer, and its instance where
+    the file holds several segments of the label."""
 
     label: LabelMap
     layer: int = 0
     number: int = 1
     instance: int | None = None
-    rater: str | None = None
 
     def __post_init__(self):
         object.__setattr__(self, "label", _label(self.label))
 
     @property
     def id(self) -> str:
-        """The segment's ID in the file, unique within it: the label name, then #instance and @rater."""
-        return self.label.name + (f"#{self.instance}" if self.instance is not None else "") + (
-            f"@{self.rater}" if self.rater is not None else "")
+        """The segment's ID in the file, unique within it: the label name, then #instance."""
+        return self.label.name + (f"#{self.instance}" if self.instance is not None else "")
 
     @property
     def key(self) -> tuple:
-        return (self.label, self.instance, self.rater)
+        return (self.label, self.instance)
 
 
 def segment_number_dtype(number_of_segments: int):
@@ -111,7 +110,7 @@ def _segment_color(label: LabelMap) -> tuple[float, float, float]:
 def write_segmentation(masks: Mapping, reference_image: sitk.Image, output_path: Path) -> list[str]:
     """Write a mask given as one binary array per label.
 
-    masks: label (a LabelMap member or its name) or Segment (for an instance or a rater) -> a boolean voxel array on the
+    masks: label (a LabelMap member or its name) or Segment (for an instance) -> a boolean voxel array on the
         grid of reference_image (non-zero voxels are the label's). Masks that overlap go into separate layers (see
         write_regions).
     reference_image: image whose geometry (spacing, origin, direction) the mask shares.
@@ -125,12 +124,12 @@ def write_segmentation(masks: Mapping, reference_image: sitk.Image, output_path:
         if np.shape(array) != shape:
             raise ValueError(f"The mask of {key} has shape {np.shape(array)}, not the grid's {shape} (z, y, x).")
         segment = key if isinstance(key, Segment) else Segment(key)
-        regions[Segment(segment.label, instance=segment.instance, rater=segment.rater)] = full_region(array)
+        regions[Segment(segment.label, instance=segment.instance)] = full_region(array)
     return write_regions(regions, reference_image, output_path)
 
 
 def _segment_order(segment: Segment) -> tuple:
-    return (_LABEL_ORDER[segment.label], segment.rater or "", segment.instance or 0)
+    return (_LABEL_ORDER[segment.label], segment.instance or 0)
 
 
 def bounding_box(mask) -> tuple[slice, ...] | None:
@@ -161,11 +160,11 @@ def full_region(array) -> Callable:
 def write_regions(regions: Mapping[Segment, Callable], reference_image: sitk.Image, output_path: Path) -> list[str]:
     """Write segments given by their regions: how every BoneHub segmentation file is laid out.
 
-    regions: segment (its label, instance and rater; its layer and number are chosen here) -> a function that returns
+    regions: segment (its label and instance; its layer and number are chosen here) -> a function that returns
         the segment's region as (box, mask): the slices of a box in the voxel grid of reference_image (z, y, x) and a
         boolean array of the box's shape; or None when the segment has no voxels. The functions are called one at a
         time, so only one segment's box is in memory at once besides the layers.
-    The segments go, in label map order (then rater, then instance), each into the first layer where it overlaps no
+    The segments go, in label map order (then instance), each into the first layer where it overlaps no
     segment already placed; a layer is added only when none has room. Within a layer they are numbered 1, 2, ... in
     that order. The same regions therefore always give the same file, whichever function writes it.
     The other arguments are as for write_segmentation.
@@ -193,7 +192,7 @@ def _place_regions(regions: Mapping[Segment, Callable], shape: tuple[int, ...]) 
         if number > np.iinfo(layers[layer].dtype).max:
             layers[layer] = layers[layer].astype(segment_number_dtype(number))
         layers[layer][box][mask] = number
-        segments.append(Segment(segment.label, layer, number, segment.instance, segment.rater))
+        segments.append(Segment(segment.label, layer, number, segment.instance))
     if not layers:
         layers = [np.zeros(shape, dtype=np.uint8)]
     return layers, segments
@@ -207,12 +206,12 @@ def _check_segments(segments: Sequence[Segment]) -> None:
             raise ValueError(f"{segment}: instances are numbered from 1.")
     keys = [s.key for s in segments]
     if len(set(keys)) != len(keys):
-        raise ValueError("Each label, instance and rater may have only one segment in a file.")
+        raise ValueError("Each label and instance may have only one segment in a file.")
     places = [(s.layer, s.number) for s in segments]
     if len(set(places)) != len(places):
         raise ValueError("Each segment number may be used once per layer.")
-    for label, rater in {(s.label, s.rater) for s in segments}:
-        same = [s for s in segments if (s.label, s.rater) == (label, rater)]
+    for label in {s.label for s in segments}:
+        same = [s for s in segments if s.label == label]
         if len(same) > 1 and any(s.instance is None for s in same):
             raise ValueError(f"{label.name}: several segments of a label need an instance number each.")
 
@@ -267,8 +266,6 @@ def _write_layers(layers: list, segments: Sequence, reference_image: sitk.Image,
         tags = f"BoneHubLabel:{segment.label.name}|"
         if segment.instance is not None:
             tags += f"BoneHubInstance:{segment.instance}|"
-        if segment.rater is not None:
-            tags += f"BoneHubRater:{segment.rater}|"
         out.SetMetaData(f"Segment{i}_ID", segment.id)
         out.SetMetaData(f"Segment{i}_Name", segment.label.name)
         out.SetMetaData(f"Segment{i}_NameAutoGenerated", "0")
@@ -323,8 +320,7 @@ def read_segmentation(path: Path) -> tuple[list[sitk.Image], list[Segment]]:
             raise ValueError(f"Segment '{name}' in '{path}' is not a label of the label map.")
         layer = int(image.GetMetaData(f"Segment{i}_Layer")) if image.HasMetaDataKey(f"Segment{i}_Layer") else 0
         segments.append(Segment(LabelMap[name], layer, int(image.GetMetaData(f"Segment{i}_LabelValue")),
-                                int(tags["BoneHubInstance"]) if "BoneHubInstance" in tags else None,
-                                tags.get("BoneHubRater")))
+                                int(tags["BoneHubInstance"]) if "BoneHubInstance" in tags else None))
         i += 1
     if image.GetNumberOfComponentsPerPixel() > 1:
         layers = [sitk.VectorIndexSelectionCast(image, k) for k in range(image.GetNumberOfComponentsPerPixel())]
@@ -333,15 +329,15 @@ def read_segmentation(path: Path) -> tuple[list[sitk.Image], list[Segment]]:
     return layers, segments
 
 
-def read_label_mask(path: Path, label: LabelMap | str, instance: int | None = None, rater: str | None = None) -> sitk.Image:
-    """A label's region in a mask, as a 0/1 uint8 image: the union of its segments (only the given instance or rater,
-    where given)."""
+def read_label_mask(path: Path, label: LabelMap | str, instance: int | None = None) -> sitk.Image:
+    """A label's region in a mask, as a 0/1 uint8 image: the union of its segments (only the given instance, where
+    given)."""
     np, sitk = _io_modules()
     label = _label(label)
     layers, segments = read_segmentation(path)
     region = None
     for s in segments:
-        if s.label != label or (instance is not None and s.instance != instance) or (rater is not None and s.rater != rater):
+        if s.label != label or (instance is not None and s.instance != instance):
             continue
         voxels = sitk.GetArrayViewFromImage(layers[s.layer]) == s.number
         region = voxels if region is None else region | voxels

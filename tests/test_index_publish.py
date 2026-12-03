@@ -104,11 +104,12 @@ class TestDatabase(unittest.TestCase):
         files = pq.read_table(paths["files"]).to_pylist()
         first_files = [(row["kind"], row["number"], row["path"], row["source"], row["published"]) for row in files if row["scan"] == first["scan"]]
         self.assertEqual(first_files, [
-            ("image", None, "ds-0001/sub-000001/scan-01/image.nii.gz", 3, True),
-            ("segmentation", 1, "ds-0001/sub-000001/scan-01/segmentation-01.nrrd", 3, True),
-            ("mesh", 1, "ds-0001/sub-000001/scan-01/mesh-01.zip", 3, True),
+            ("image", None, "ds-0001/sub-000001/scan-01/image/image.nii.gz", 3, True),
+            ("segmentation", 1, "ds-0001/sub-000001/scan-01/segmentation/segmentation-01.nrrd", 3, True),
+            ("mesh", 1, "ds-0001/sub-000001/scan-01/mesh/mesh-01.zip", 3, True),
         ])
         self.assertTrue(all(row["size"] > 0 for row in files))
+        self.assertTrue(all(row["rater"] is None and row["session"] is None for row in files))
         merged_files = [(row["path"].rsplit("/", 1)[1], row["source"], row["license"]) for row in files if row["dataset_id"] == 2]
         self.assertIn(("segmentation-02.nrrd", 7, "CC-BY-NC-4.0"), merged_files)
 
@@ -143,8 +144,9 @@ class TestDatabase(unittest.TestCase):
                       "[7](https://bonehub.github.io/Public-Datasets/#dataset=7) Synthetic provider |", card)
         self.assertIn("resolve/main/<path>?download=true", card)
         gitignore = (self.root / ".gitignore").read_text(encoding="utf-8")
-        for line in ("upload.md", "logs/", "github-webpage/", "**/mesh-*/", "/ds-0003/*/*/image.nii.gz", "/ds-0004/*/*/image.nii.gz"):
+        for line in ("upload.md", "logs/", "github-webpage/", "/ds-0003/*/*/image/image.nii.gz", "/ds-0004/*/*/image/image.nii.gz"):
             self.assertIn(f"\n{line}\n", gitignore)
+        self.assertNotIn("mesh-*/", gitignore)  # no unpacked folders to leave out
         self.assertIn("python -m bonehub_format upload", (self.root / "upload.md").read_text(encoding="utf-8"))
         license_file = (self.root / "LICENSE.md").read_text(encoding="utf-8")
         self.assertIn("restricted", license_file.lower())
@@ -153,14 +155,14 @@ class TestDatabase(unittest.TestCase):
         patterns = [pattern for _, pattern in excluded_from_upload(self.root)]
         def uploaded(path):
             return not any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns)
-        for path in ("upload.md", "logs/ds-0001.log", "github-webpage/index.html", "github-webpage/data.js", "ds-0001/sub-000001/scan-01/mesh-01/FEMUR_LEFT.stl",
-                     "ds-0003/sub-000001/scan-01/image.nii.gz", "ds-0003/sub-000001/scan-01/segmentation-01.nrrd",
-                     "ds-0003/sub-000001/scan-01/mesh-01.zip", "ds-0004/sub-000001/scan-01/image.nii.gz"):
+        for path in ("upload.md", "logs/ds-0001.log", "github-webpage/index.html", "github-webpage/data.js",
+                     "ds-0003/sub-000001/scan-01/image/image.nii.gz", "ds-0003/sub-000001/scan-01/segmentation/segmentation-01.nrrd",
+                     "ds-0003/sub-000001/scan-01/mesh/mesh-01.zip", "ds-0004/sub-000001/scan-01/image/image.nii.gz"):
             self.assertFalse(uploaded(path), path)
-        for path in ("README.md", "ds-0001/sub-000001/scan-01/mesh-01.zip", "ds-0001/sub-000001/scan-01/image.nii.gz",
-                     "ds-0001/sub-000001/scan-01/mesh-01.json", "index/scans.parquet",
-                     "ds-0003/dataset.json", "ds-0003/sub-000001/scan-01/image.json",
-                     "ds-0004/sub-000001/scan-01/segmentation-01.nrrd", "ds-0004/sub-000001/scan-01/mesh-01.zip"):
+        for path in ("README.md", "ds-0001/sub-000001/scan-01/mesh/mesh-01.zip", "ds-0001/sub-000001/scan-01/image/image.nii.gz",
+                     "ds-0001/sub-000001/scan-01/mesh/mesh-01.json", "index/scans.parquet",
+                     "ds-0003/dataset.json", "ds-0003/sub-000001/scan-01/image/image.json",
+                     "ds-0004/sub-000001/scan-01/segmentation/segmentation-01.nrrd", "ds-0004/sub-000001/scan-01/mesh/mesh-01.zip"):
             self.assertTrue(uploaded(path), path)
 
         folder = build_webpage(self.root, "Test Dataset", hf_repo_id="Org/Test-Dataset", contact_html="<p>someone</p>")

@@ -214,31 +214,55 @@ class TestLayout(unittest.TestCase):
 
     def test_data_files(self):
         x = Path("x")
-        self.assertEqual(layout.data_file(x, "image"), x / "image.nii.gz")
-        self.assertEqual(layout.data_json(x, "image"), x / "image.json")
-        self.assertEqual(layout.data_file(x, "segmentation", 2), x / "segmentation-02.nrrd")
-        self.assertEqual(layout.data_json(x, "segmentation", 2), x / "segmentation-02.json")
-        self.assertEqual(layout.model_zip(x, "nurbs", 1), x / "nurbs-01.zip")
-        self.assertEqual(layout.model_folder(x, "mesh", 3), x / "mesh-03")
-        self.assertEqual(layout.data_file(x, "landmarks", 1), x / "landmarks-01.zip")
-        self.assertEqual(layout.model_folder(x, "landmarks", 2), x / "landmarks-02")
+        self.assertEqual(layout.data_file(x, "image"), x / "image" / "image.nii.gz")
+        self.assertEqual(layout.data_json(x, "image"), x / "image" / "image.json")
+        self.assertEqual(layout.data_file(x, "segmentation", 2), x / "segmentation" / "segmentation-02.nrrd")
+        self.assertEqual(layout.data_json(x, "segmentation", 2), x / "segmentation" / "segmentation-02.json")
+        self.assertEqual(layout.data_file(x, "nurbs", 1), x / "nurbs" / "nurbs-01.zip")
+        self.assertEqual(layout.data_json(x, "mesh", 3), x / "mesh" / "mesh-03.json")
+        self.assertEqual(layout.data_file(x, "landmarks", 1), x / "landmarks" / "landmarks-01.zip")
+        self.assertEqual(layout.kind_folder(x, "landmarks"), x / "landmarks")
         for bad in (("image", 1), ("segmentation", None), ("segmentation", 0), ("segmentation", 100), ("landmark", 1)):
             with self.subTest(file=bad), self.assertRaises(ValueError):
                 layout.data_file(x, *bad)
         entries = {
-            "image.nii.gz": ("image", None, "data"),
-            "image.json": ("image", None, "json"),
-            "segmentation-01.nrrd": ("segmentation", 1, "data"),
-            "segmentation-12.json": ("segmentation", 12, "json"),
-            "mesh-01.zip": ("mesh", 1, "data"),
-            "mesh-01": ("mesh", 1, "folder"),
-            "nurbs-02.json": ("nurbs", 2, "json"),
+            ("image", "image.nii.gz"): (None, "data"),
+            ("image", "image.json"): (None, "json"),
+            ("segmentation", "segmentation-01.nrrd"): (1, "data"),
+            ("segmentation", "segmentation-12.json"): (12, "json"),
+            ("mesh", "mesh-01.zip"): (1, "data"),
+            ("nurbs", "nurbs-02.json"): (2, "json"),
+            ("landmarks", "landmarks-20.zip"): (20, "data"),
         }
-        for name, parsed in entries.items():
-            self.assertEqual(layout.parse_scan_entry(name), parsed)
-        for other in ("scan.json", "mesh.zip", "segmentation-01.seg.nrrd", "segmentation-00.nrrd", "segmentation-1.nrrd",
-                      "segmentation-001.nrrd", "segmentation-01", "mesh-01.nrrd", "image-01.nii.gz"):
-            self.assertIsNone(layout.parse_scan_entry(other), other)
+        for (kind, name), parsed in entries.items():
+            self.assertEqual(layout.parse_kind_folder_entry(kind, name), parsed)
+        others = [("image", "scan.json"), ("mesh", "mesh.zip"), ("segmentation", "segmentation-01.seg.nrrd"),
+                  ("segmentation", "segmentation-00.nrrd"), ("segmentation", "segmentation-1.nrrd"),
+                  ("segmentation", "segmentation-001.nrrd"), ("segmentation", "segmentation-01"), ("mesh", "mesh-01"),
+                  ("mesh", "mesh-01.nrrd"), ("image", "image-01.nii.gz"), ("mesh", "nurbs-01.zip"),
+                  ("segmentation", "image.nii.gz")]
+        for kind, name in others:
+            self.assertIsNone(layout.parse_kind_folder_entry(kind, name), (kind, name))
+
+    def test_scan_entries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            scan = Path(tmp)
+            for path in ("mesh/mesh-01.zip", "mesh/mesh-01.json", "segmentation/segmentation-02.json",
+                         "segmentation/segmentation-01.nrrd", "image/image.json", "image/notes.txt"):
+                (scan / path).parent.mkdir(exist_ok=True)
+                (scan / path).write_text("")
+            (scan / "nurbs").mkdir()
+            found = [(kind, number, role, path.relative_to(scan).as_posix()) for kind, number, role, path in layout.scan_entries(scan)]
+            self.assertEqual(found, [
+                ("image", None, "json", "image/image.json"),
+                ("segmentation", 1, "data", "segmentation/segmentation-01.nrrd"),
+                ("segmentation", 2, "json", "segmentation/segmentation-02.json"),
+                ("mesh", 1, "data", "mesh/mesh-01.zip"),
+                ("mesh", 1, "json", "mesh/mesh-01.json"),
+            ])
+            self.assertEqual(layout.numbers_of(scan, "segmentation"), [1, 2])
+            layout.remove_empty_kind_folders(scan)
+            self.assertEqual(sorted(p.name for p in scan.iterdir()), ["image", "mesh", "segmentation"])
 
 
 if __name__ == "__main__":

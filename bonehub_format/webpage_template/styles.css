@@ -837,6 +837,36 @@ a.dl:hover {
     background: var(--surface-2);
 }
 
+/* The files of a kind with many (several raters and sessions): one button that opens onto them */
+.dl-group > summary {
+    cursor: pointer;
+    list-style: none;
+}
+
+.dl-group > summary::-webkit-details-marker {
+    display: none;
+}
+
+.dl-group > summary::after {
+    content: "▾";
+    font-weight: 400;
+    color: var(--text-muted);
+}
+
+.dl-group[open] {
+    flex-basis: 100%;
+}
+
+.dl-group[open] > .downloads {
+    margin-top: 6px;
+}
+
+.file-group > summary {
+    cursor: pointer;
+    font-weight: 600;
+    margin: 10px 0 6px;
+}
+
 .pager {
     display: flex;
     align-items: center;

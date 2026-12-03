@@ -1,7 +1,7 @@
 """BoneHub-Format: the BoneHub data format for 3D bone datasets, and the tools to build, check and publish harmonized
 databases of them.
 
-The base install reads, checks and packs databases; it needs only pydantic. Changing segmentations needs the io
+The base install reads and checks databases; it needs only pydantic. Changing segmentations needs the io
 extra (pip install "bonehub-format[io]"). Converting sources, building the index and writing the Hugging Face files and
 webpage need the converter extra
 (pip install "bonehub-format[converter]") and are imported from their modules:
@@ -15,7 +15,6 @@ webpage need the converter extra
 
 from . import layout
 from ._version import SCHEMA_VERSION, __version__, is_compatible_schema_version
-from .archive import pack, pack_scan, unpack, unpack_scan
 from .edit import update_model_files, update_segmentation
 from .labelmap import (
     LabelMap,
@@ -131,10 +130,6 @@ __all__ = [
     "registry_entry_url",
     "update_segmentation",
     "update_model_files",
-    "pack",
-    "pack_scan",
-    "unpack",
-    "unpack_scan",
     "validate",
 ]
 

@@ -1,16 +1,21 @@
-"""Landmarks: points, axes, spheres, frames and areas on the structures of a scan, kept in landmarks-NN.zip.
+"""Landmarks: points, axes, spheres, frames and areas on the structures of a scan, kept in landmarks/landmarks-NN.zip.
 
-    landmarks-01/                   published as landmarks-01.zip, described by landmarks-01.json
-        landmarks.json              every landmark: its name, type and numbers
-        areas.nrrd                  (optional) areas as masks on the scan's image grid, a segmentation file
-        <LANDMARK>[-<k>].stl        (optional) areas as surface patches
+    landmarks/
+        landmarks-01.zip            one set of landmarks: of one source, rater and session
+            geometry.json           every landmark: its name, type and numbers
+            areas.nrrd              (optional) areas as masks on the scan's image grid, a segmentation file
+            <LANDMARK>[-<k>].stl    (optional) areas as surface patches
+        landmarks-01.json           where the set came from, its rater and session, and its landmarks (labels)
 
-landmarks.json holds coordinates in LPS millimetres, in the frame of the scan's image (like the meshes):
+A source whose landmarks were placed by several raters, or several times (sessions), gives one set per rater and
+session; the rater and session are those of the set, in its JSON file.
+
+geometry.json holds coordinates in LPS millimetres, in the frame of the scan's image (like the meshes):
 
     {"coordinate_system": "LPS", "units": "mm", "landmarks": [
         {"name": "LANDMARK_FEMUR_HEAD_CENTER_LEFT", "type": "sphere", "center": [-84.2, -131.7, -318.9], "radius": 22.7},
         {"name": "LANDMARK_HIP_BONE_ANTERIOR_SUPERIOR_ILIAC_SPINE_RIGHT", "type": "point",
-         "position": [112.4, -88.1, -221.6], "rater": 3, "session": 2, "source_name": "Right ASIS"},
+         "position": [112.4, -88.1, -221.6], "source_name": "Right ASIS"},
         {"name": "LANDMARK_GLUTEUS_MEDIUS_ORIGIN_LEFT", "type": "area", "file": "areas.nrrd"}]}
 
 An entry's name is a landmark label (LANDMARK_..., see labelmap.py), its type one of the geometries that label allows
@@ -25,8 +30,7 @@ An entry's name is a landmark label (LANDMARK_..., see labelmap.py), its type on
     frame     origin, axes [[...], [...], [...]]   three orthonormal unit vectors, the x, y and z axes
     area      file: "areas.nrrd" (the segment of the entry's name) or the name of an STL file of the folder
 
-Optional fields: rater and session (integers, for repeated placements of one landmark), element (a source's own
-subdivision, e.g. the number of a muscle's fascicle), source_name (the source's name for it), values (other numbers
+Optional fields: element (a source's own subdivision, e.g. the number of a muscle's fascicle), source_name (the source's name for it), values (other numbers
 the source gives with it, e.g. principal moments of inertia, as a name -> number object) and remarks.
 """
 
@@ -41,7 +45,7 @@ from pathlib import Path
 from .labelmap import TABLES as _TABLES
 from .metadata import sort_labels, write_json
 
-LANDMARKS_JSON = "landmarks.json"
+GEOMETRY_JSON = "geometry.json"
 AREAS_FILE = "areas.nrrd"
 COORDINATE_SYSTEM, UNITS = "LPS", "mm"
 
@@ -57,7 +61,7 @@ TYPES = {
     "frame": {"origin": "xyz", "axes": "xyz3"},
     "area": {"file": "file"},
 }
-OPTIONAL = ("rater", "session", "element", "source_name", "values", "remarks")
+OPTIONAL = ("element", "source_name", "values", "remarks")
 #: An area's STL file: the landmark's name, and a number where it has several patches.
 _STL_NAME = re.compile(r"(LANDMARK_[A-Z0-9_]+?)(?:-(\d+))?\.stl")
 
@@ -99,7 +103,7 @@ def _check_value(kind: str, value, files: set[str] | None) -> str | None:
 
 
 def entry_problems(entry, files: set[str] | None = None) -> list[str]:
-    """What is wrong with one entry of landmarks.json; files are the names of the files next to it, if known."""
+    """What is wrong with one entry of geometry.json; files are the names of the files next to it, if known."""
     if not isinstance(entry, dict):
         return ["an entry is not an object"]
     name, kind = entry.get("name"), entry.get("type")
@@ -127,9 +131,6 @@ def entry_problems(entry, files: set[str] | None = None) -> list[str]:
     extra = set(entry) - {"name", "type", *fields, *OPTIONAL}
     if extra:
         p.append(f"{where}: unknown fields {sorted(extra)}")
-    for field in ("rater", "session"):
-        if field in entry and (type(entry[field]) is not int or entry[field] < 1):
-            p.append(f"{where}: '{field}' is not a positive integer")
     if "element" in entry and not (isinstance(entry["element"], str) or type(entry["element"]) is int):
         p.append(f"{where}: 'element' is not a text or an integer")
     for field in ("source_name", "remarks"):
@@ -144,18 +145,18 @@ def entry_problems(entry, files: set[str] | None = None) -> list[str]:
 
 
 def problems(document, files: set[str] | None = None) -> list[str]:
-    """What is wrong with the content of a landmarks.json; files are the names of the files next to it, if known."""
+    """What is wrong with the content of a geometry.json; files are the names of the files next to it, if known."""
     if not isinstance(document, dict):
-        return ["landmarks.json does not hold an object"]
+        return [f"{GEOMETRY_JSON} does not hold an object"]
     p = []
     if document.get("coordinate_system") != COORDINATE_SYSTEM or document.get("units") != UNITS:
-        p.append(f"landmarks.json: coordinates must be {COORDINATE_SYSTEM} in {UNITS}")
+        p.append(f"{GEOMETRY_JSON}: coordinates must be {COORDINATE_SYSTEM} in {UNITS}")
     entries = document.get("landmarks")
     if not isinstance(entries, list) or not entries:
-        return p + ["landmarks.json: 'landmarks' is not a list of entries"]
+        return p + [f"{GEOMETRY_JSON}: 'landmarks' is not a list of entries"]
     extra = set(document) - {"coordinate_system", "units", "landmarks"}
     if extra:
-        p.append(f"landmarks.json: unknown fields {sorted(extra)}")
+        p.append(f"{GEOMETRY_JSON}: unknown fields {sorted(extra)}")
     for entry in entries:
         p.extend(entry_problems(entry, files))
     return p
@@ -167,35 +168,36 @@ def labels(document: dict) -> list[str]:
 
 
 def write_landmarks(folder: Path, entries: list[dict]) -> Path:
-    """Write landmarks.json into a landmarks folder (made if needed), after checking the entries against the files the
-    folder holds (write its area files first). Return the file written."""
+    """Write geometry.json into the folder a landmarks handler writes into (made if needed; the converter zips it),
+    after checking the entries against the files the folder holds (write its area files first). Return the file
+    written."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     document = {"coordinate_system": COORDINATE_SYSTEM, "units": UNITS, "landmarks": entries}
     found = problems(document, {f.name for f in folder.iterdir() if f.is_file()})
     if found:
         raise ValueError("The landmarks are not valid:\n" + "\n".join(found))
-    path = folder / LANDMARKS_JSON
+    path = folder / GEOMETRY_JSON
     write_json(path, document)
     return path
 
 
 def read_landmarks(source: Path | zipfile.Path) -> dict:
-    """The content of landmarks.json, from a landmarks folder, a landmarks zip, or the file itself."""
+    """The content of geometry.json, from a landmarks zip, the folder it is written into, or the file itself."""
     if isinstance(source, zipfile.Path):
         return json.loads(source.read_text(encoding="utf-8"))
     source = Path(source)
     if source.is_dir():
-        source = source / LANDMARKS_JSON
+        source = source / GEOMETRY_JSON
     elif source.suffix == ".zip":
         with zipfile.ZipFile(source) as archive:
-            return json.loads(archive.read(LANDMARKS_JSON).decode("utf-8"))
+            return json.loads(archive.read(GEOMETRY_JSON).decode("utf-8"))
     return json.loads(source.read_text(encoding="utf-8"))
 
 
 def is_landmarks_file(name: str) -> bool:
-    """Whether a file name belongs in a landmarks folder: landmarks.json, areas.nrrd or <LANDMARK>[-k].stl."""
-    if name in (LANDMARKS_JSON, AREAS_FILE):
+    """Whether a file name belongs in a landmarks zip: geometry.json, areas.nrrd or <LANDMARK>[-k].stl."""
+    if name in (GEOMETRY_JSON, AREAS_FILE):
         return True
     match = _STL_NAME.fullmatch(name)
     return bool(match) and match.group(1) in _TABLES.labels and _TABLES.is_landmark(match.group(1))
